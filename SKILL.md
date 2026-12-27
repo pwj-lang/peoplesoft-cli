@@ -1,9 +1,9 @@
 ---
 name: ps-cli
 description: "查询、比较和维护 PeopleSoft 元数据。适用于 Application Designer 定义、PeopleCode、Integration Broker 服务、Project 迁移、部署核验及保存冲突排查。"
-license: "原创内容采用 MITNC-1.1（MIT + No Capture）。适用范围见 LICENSE 和 NOTICE.md"
+license: "原创内容采用 MITNC-1.0（MIT + NO CLAUDE），明确排除 Anthropic。适用范围见 LICENSE 和 NOTICE.md"
 metadata:
-  version: 2.1.0
+  version: 2.1.1
   tags: [ps, peoplesoft, peoplecode, app-designer]
 ---
 

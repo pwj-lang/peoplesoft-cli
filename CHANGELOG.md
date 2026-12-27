@@ -1,12 +1,17 @@
 # 变更记录
 
+## 2.1.1（2026-12-28）
+
+- 项目原创内容改用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)，第 2 条明确排除 Anthropic, PBC 及其关联方。此前版本和第三方内容的适用范围见 [NOTICE.md](NOTICE.md)。
+- 仅更新许可证、发行说明和版本信息。CLI 脚本、PeopleCode、原生 XML/INI 和角色 DAT 与 2.1.0 逐字节一致。已安装 2.1.0 的环境无需重新部署。
+
 ## 2.1.0（2026-12-27）
 
 ### 升级前
 
 - 从 2.0.3 升级时，请一起更新 CLI 和服务端。直接调用[定义搜索](references/02-search-defn-api.md#编号迁移2026-11-02)的客户端需要迁移 `definitionType`。Record 从 1 改为 0，SQL 从 65 改为 30，应用包从 104 改为 57，Field 保持 2。搜索工程时将原来的 105 改为 `definitionKind=project`。
 - 先备份并比较目标工程，逐项核对 45 个 Delete 键。完整原生工程包含 278 个 Copy 键、89 个编译程序和 38 个服务操作。已合入历史补丁和截至 12 月 27 日的已验证程序修订，无需重放旧补丁。
-- 原创内容自本版起采用 [MITNC-1.1](LICENSE)。先前版本和第三方内容的许可范围见 [NOTICE.md](NOTICE.md)。
+- 2.1.0 的原创内容采用 [MITNC-1.1](https://github.com/pwj-lang/peoplesoft-cli/blob/v.2.1.0/LICENSE)。
 
 ### 新功能与修复
 

@@ -2,13 +2,13 @@
 
 使用同一版本的 CLI 和 `C_META_DATA_PKG` 原生工程。安装步骤与目标环境验收见 [INSTALL.md](INSTALL.md)。
 
-[中文](#中文) · [English](#english) · [2.1.0 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.0) · [MITNC-1.1](LICENSE)
+[中文](#中文) · [English](#english) · [2.1.1 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.1) · [MITNC-1.0](LICENSE)
 
 ## 中文
 
 PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 PeopleSoft。Agent 通过 ps-cli 查询现有定义、编写和编译 PeopleCode、维护页面与组件，并将变更登记到 Application Designer 工程中。开发者也可以直接使用命令行完成这些操作。
 
-当前正式版为 **2.1.0**。新增[管理命令](references/ps-admin.md)、多语言维护和工程删除预演。升级时请同时更新 CLI 和服务端，按[变更记录](CHANGELOG.md)迁移旧的搜索类型编号。
+当前正式版为 **2.1.1**。本次仅修订许可与发行说明，沿用 2.1.0 的 CLI、[管理命令](references/ps-admin.md)和原生工程。使用 2.1.0 的环境无需重新部署。若从 2.0.3 升级，请同步更新 CLI 和服务端，按[变更记录](CHANGELOG.md)迁移旧的搜索类型编号。
 
 ### 两个主要交付物
 
@@ -107,7 +107,7 @@ python scripts/peoplesoft_api.py record struct JOB
 
 A PeopleSoft Vibe Coding tool for developing PeopleSoft with an AI agent using natural language. Through ps-cli, the agent can inspect existing definitions, write and compile PeopleCode, maintain pages and components, and add changes to Application Designer projects. Developers can also run these commands directly.
 
-The current stable release is **2.1.0**. It adds [administration commands](references/ps-admin.md), multilingual editing, and a dry run for project deletion. Upgrade the CLI and server together and migrate legacy search type IDs as described in the [changelog](CHANGELOG.md).
+The current stable release is **2.1.1**. This licensing update keeps the CLI, [administration commands](references/ps-admin.md) and native project from 2.1.0. Existing 2.1.0 installations need no redeployment. When upgrading from 2.0.3, update the CLI and server together and follow the [search ID migration guide](CHANGELOG.md).
 
 ### Two main deliverables
 
@@ -204,6 +204,6 @@ The core project contains the MetaData APIs and their actual runtime dependencie
 
 ## License / 许可
 
-Original work is available under [MITNC-1.1 (MIT + No Capture)](LICENSE). Commercial use is permitted subject to the license conditions and exclusions. See [NOTICE.md](NOTICE.md) for Oracle-generated content and third-party rights, and [SECURITY.md](SECURITY.md) for deployment guidance. This project is not affiliated with, sponsored by, or certified by Oracle.
+Original work is licensed under [MITNC-1.0 (MIT + NO CLAUDE)](LICENSE). Section 2 explicitly excludes Anthropic, PBC and its affiliates. Other licensees may use the work commercially subject to the license terms. See [NOTICE.md](NOTICE.md) for Oracle-generated content and third-party rights, and [SECURITY.md](SECURITY.md) for deployment guidance. This project is not affiliated with, sponsored by, or certified by Oracle.
 
-原创内容采用 [MITNC-1.1（MIT + No Capture）](LICENSE)，允许符合条款的商业使用。Oracle 生成内容及第三方权利见 [NOTICE.md](NOTICE.md)，部署要求见 [SECURITY.md](SECURITY.md)。本项目与 Oracle 无隶属、赞助或认证关系。
+原创内容采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)。第 2 条明确排除 Anthropic, PBC 及其关联方。符合条款的其他使用者可以商用。Oracle 生成内容及第三方权利见 [NOTICE.md](NOTICE.md)，部署要求见 [SECURITY.md](SECURITY.md)。本项目与 Oracle 无隶属、赞助或认证关系。

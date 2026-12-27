@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "toolsRelease": "8.60.10",
-  "stableReference": "2.1.0",
-  "skillVersion": "2.1.0",
+  "stableReference": "2.1.1",
+  "skillVersion": "2.1.1",
   "skillState": "正式版",
   "supportFiles": {
     "assets/security/manifest.json": "c69899dcad7be07a7aadafcac43629c6e078345d834994183196f680a811a73c",
