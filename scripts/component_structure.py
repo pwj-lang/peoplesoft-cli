@@ -109,7 +109,7 @@ def write(api, args, project, original, before):
         definition = api._api_call('AI_OPER_PAGE_DEFN.v1/', dict(pageName=page['pnlName'], operationType='struct'))
         if not definition.get('exists'):
             raise api.PSAPIError('Page 不存在：'+page['pnlName']+'；尚未写入。')
-    wire = dict(payload, expectedVersion=original['version'])
+    wire = dict(payload, expectedVersion=original.get('version'))
     if 'descrLong' in wire:
         wire['descrLong'] = api.json_escape(wire['descrLong'])
     try:
@@ -137,7 +137,7 @@ def write(api, args, project, original, before):
                 if prop in payload and after.get(prop) != payload[prop]:
                     raise ValueError(prop+' 回读不符。')
         else:
-            excluded = {'pages','pageCount','version','lastUpdate'}
+            excluded = {'pages','pageCount','version','beforeVersion','versionExists','lastUpdate'}
             if {k:v for k,v in before.items() if k not in excluded} != {k:v for k,v in after.items() if k not in excluded}:
                 raise ValueError('页面关联操作改变了其他组件属性。')
     except Exception as exc:

@@ -1,5 +1,117 @@
 # 变更记录
 
+## 2.1.0（2026-12-27）
+
+### 升级前
+
+- 从 2.0.3 升级时，请一起更新 CLI 和服务端。直接调用[定义搜索](references/02-search-defn-api.md#编号迁移2026-11-02)的客户端需要迁移 `definitionType`。Record 从 1 改为 0，SQL 从 65 改为 30，应用包从 104 改为 57，Field 保持 2。搜索工程时将原来的 105 改为 `definitionKind=project`。
+- 先备份并比较目标工程，逐项核对 45 个 Delete 键。完整原生工程包含 278 个 Copy 键、89 个编译程序和 38 个服务操作。已合入历史补丁和截至 12 月 27 日的已验证程序修订，无需重放旧补丁。
+- 原创内容自本版起采用 [MITNC-1.1](LICENSE)。先前版本和第三方内容的许可范围见 [NOTICE.md](NOTICE.md)。
+
+### 新功能与修复
+
+- 支持选择登录语言，按语言维护字段标签、XLAT、页面、消息集说明、AE 程序头及应用根包等内容。
+- 新增 [ps-admin](references/ps-admin.md) 管理消息目录、服务和服务操作。`project delete` 支持预演和按原始版本删除工程容器，保留成员定义。
+- 使用独立快照核对编辑冲突，支持 Record 和 Field 三方比较。整页写入分别报告保存、回读与工程登记结果。
+- 修复 Oracle 视图 Build 语句选择、已有视图重建和物理索引方向。修正门户公共访问标志与部分授权校验。
+- 通过 `deployment --offline` 核对安装包。部署后按[安装指南](INSTALL.md#部署清单与补丁核对)检查 24 个关键程序、服务端能力和目标权限。
+
+以下按维护日期记录当时的验证范围。各条中的“未导出”或“未发布”仅描述当日状态。
+
+## 本地维护 · 2026-12-27
+
+- `record view-sql` 优先显示 Oracle AD Build 使用的语句，`modify-sql` 在修改其他语句时给出提示。直接调用 `modifySQL` 且省略全部语句键时，更新已有的 Build 语句。
+- 在线写类修复已有 SQL View 重建失败和默认平台选择错误。已用 3 列扩为 4 列的样本核对 AD 生成脚本、实际 Build 和查询结果。随包的原生工程未更新。
+
+## 本地维护 · 2026-12-25
+
+- project validate 增加 AE 事件、图片、样式表、HTML 的源端校验及样式 900 多语言 SVG 的导出风险提示。
+- 同步 AE 读类部署指纹。空节不再返回虚假的空步骤。
+- 修复 Page 与 Component 的 JSON 读取，检查菜单栏和项目标签长度，修正 CI 和 Menu 程序正式保存后的状态与正文。
+- 单项关联写入可用 --related-snapshot 明确指定相关对象的原始结构快照。门户权限遵循 PIA 对本地组件、脚本、工作列表及链接的限制。
+
+## 本地维护 · 2026-12-24
+
+- `project delete` 支持预演、原生版本和完整成员校验、删除后独立回读。需配套在线写类，历史安装包未更新。
+- 修复 `project validate` 拒绝含连字符工程名的问题。两版 AD 均已核对。
+
+## 本地维护 · 2026-12-22
+
+- 增加 [ps-admin](references/ps-admin.md) 入口，首批支持消息目录、服务、操作及其权限。原有入口保留。配置流程回读完全访问时同时核对授权行和访问值。
+- 登录后遇到 `158,55` 时提示检查账号状态和登录时段。部署清单区分仅程序变化的在线修复与完整安装工程。
+- 本地 8.60 和 8.55 的 `OperationSecurityAdapter` 已按原生授权行校验，修复 8.60 完全访问预演误报。完整安装工程和发行版本未变。
+
+## 维护修复 · 2026-12-21
+
+- `auth --language` 支持指定三位语言代码和恢复默认语言。会话续期沿用当前环境的选择，服务端返回语言与请求不符时保留原会话。
+- `PSTOKEN` 兼容未转发自定义请求头的网关。登录类同时读取查询参数、校验已安装语言和切换结果，公共工具按大小写不敏感方式匹配请求头名。旧客户端仅传请求头时仍取决于网关能否转发。
+- 修复 8.55.03 的 JSON 类型、方法兼容与显式 null 判断。新版工程已在本地 8.55 重新导入，89 个工程内程序编译通过。部署核对现覆盖 13 个关键程序。
+- `modifyRecord` 按登录语言保存描述和备注。非基准语言首次修改时补建当前语言行，未指定的字段保留原来显示的内容。各语言共用 Record 原生版本，跨语言旧稿返回 409。
+
+## 维护修复 · 2026-12-20
+
+- 删除 `C_COMMONS_PKG:CommonUtil` 中无有效外部调用的 `TestMethod`、`IsString`、`IsNumber`。已重新原生导出完整工程。部署核对包含该公共类，避免将旧程序判定为与随包版本一致。
+- `page apply` 分别报告保存、独立回读和工程登记。保存后登记失败返回 `partial_success` 和退出码 1，`--json` 输出单个结果。
+- `record diff` 按字段类型、现有属性和引用核对 Table Edit、日期、搜索和自动完成设置。
+- `service-op set-permission --access none` 移除指定授权映射，避免原生工程携带零值引用。安装权限清单保持读取 21 项、写入 37 项。
+- `C_META_DATA_PKG` 完整原生工程包含本次及此前已验证的程序修复，共 323 个成员、89 个编译程序。历史补丁只供追溯，详见[部署清单](INSTALL.md#部署清单与补丁核对)。
+
+## 本地维护 · 2026-12-18
+
+读取结构、程序、SQL 和流程计划时另存独立快照。编辑稿绑定最初的版本，写后回读保留原稿。新增 [Record 和 Field 三方比较](references/06-record-defn-api.md#三方比较与合并)及无冲突补丁生成。冲突只提供结果供审核，不重试写入。PANWX25 实测旧稿触发 409，独立改动合并后保留双方结果，同一属性的不同改动被拦截。沿用现有服务端版本接口与安装工程。
+
+## 本地维护 · 2026-12-16
+
+新增 [部署清单与补丁核对](INSTALL.md#部署清单与补丁核对)。`deployment --offline` 检查随包文件，`deployment --environment <环境名>` 按程序源码与能力声明区分已知补丁、仅在线改动和待核对状态。未更新安装工程、原生补丁或发行版本。
+
+新增 [record diff](references/06-record-defn-api.md#record-diff)、[page diff](references/07-page-defn-api.md#page-diff) 和 [project validate](references/11-oper-project-defn-api.md#project-validate)。可查看属性前后值、主索引及 Build/Alter 影响，比较页面控件与工程基线。使用现有只读接口，未新增服务端操作。已在 PANWX25 验证。
+
+PANWX25 的 [Record Alter](references/06-record-defn-api.md#alter-故障处理) 已批量读取字段和物理列。新增 `record.alterRecoveryVersion=1`，切换校验期间保持只读，失败时按对象身份恢复。已开放写入或无法确认时保留现场。修复已有 Record 首次新增主索引时的键值丢失。
+
+新增 [服务端能力查询](references/01-auth-api.md#服务端能力)。PANWX25 已支持分组声明，`preflight` 自动展示，`capabilities --json` 可单独读取。CLI 写入显式 Alter 回填、增量控件属性和 CREF 可见性前按实际能力检查。保留旧版兼容路径，未更换完整安装工程。
+
+PANWX25 已修复 [Record](references/06-record-defn-api.md) 创建默认值和可选数组处理，以及 [CREF](references/16-portal-registry-api.md) 磁贴默认值和导航可见性。后一次补丁 `C_META_FIX_20261216B` 包含同日两轮修复，原生工程保存在维护项目。共享完整安装工程仍为 11 月 30 日基线。
+
+## 本地维护 · 2026-12-02
+
+当时的 `C_META_FIX_20261202` 仅含 Record 和菜单两份 PeopleCode 程序。修复已合入后续完整工程。
+
+- PANWX25 的 Alter Record 可为已有行回填记录字段的默认值或显式值，完成后回查实际列、索引和行数。带键和无键的合成表均通过；实际触发 ORA-12899 后恢复了原表写入，修正字段值后重试成功。[Record](references/06-record-defn-api.md)
+- 菜单项补丁含 `DisplayOnly` 时，CLI 和服务端均在保存前返回字段归属说明。页面只读权限在许可权列表中维护。[菜单项与只读权限](references/14-menu-defn-api.md)
+
+## 本地维护 · 2026-11-30
+
+- 共享默认工程已切换至 PANWX25 的 91 类原生导出。全部 15 个非 AppPackage 定义写入口使用数据库数字版本。结构、事件、SQL、XLAT 与级联操作按各自保存单位核对原始版本。CLI 支持数值协议及旧服务端声明的快照协议。[数据库版本与保存判定](references/native-definition-versions.md)
+
+- PANWX25 的 CI 结构与 Methods 分别返回 `PSBCDEFN.VERSION` 和本程序的 `PSPCMPROG.VERSION`。CLI 以原始快照保存，能识别数字版本和配套旧服务端的 `ci1:` 快照。[保存条件与冲突处理](references/17-ci-html-stylesheet-api.md#ci-的数据库版本与保存条件)
+- Project 和独立 SQL 已分别使用 `PSPROJECTDEFN.VERSION`、`PSSQLDEFN.VERSION`。修复已有 SQL 含 Statement 时的数组回读错误。[Project](references/11-oper-project-defn-api.md) · [SQL](references/04-sql-defn-api.md)
+
+## 本地维护 · 2026-11-25
+
+- panwx25 修正 SQL 原文保存、Record 重建恢复及搜索分页。CLI 自动续页，并按服务端能力核对 SQL 原文。原生部署工程仍为上次导出的候选基线。
+
+## 未发行维护（2026-11-02，门户安全与组件URL）
+
+- 修正IsPublic三态（0公共、1作者、2仅许可权）及CLI公共开关，新增`--security public|author|permissions`。关闭公共访问保留既有作者状态，不新增作者权限；JSON原生安全值严格校验，新建缺省为当前操作员的作者权限。
+- 组件CREF支持URI三段生成URLLogical、URL-only解析、查询参数保留及一致性校验；缺项在保存前报错，原生保存失败增加对象定位提示。其他URL类型和已有非URL属性修改保留原有逻辑。
+- panwx25、jt-dev编译/回读及真实创建修改通过；两端各85项检查，Postman40请求126断言，10条CLI命令。DEV目录公共标志已纠正，主CREF/Menu/许可权不变；核心305成员/299实例/100程序原生导出，仅NativeAdapter源码与编译块变化，238条导出标记恢复。
+- 本地维护源和安装副本同步，不覆盖历史ZIP或发布新版本；其他环境未部署。见门户接口参考。
+
+## 未发行维护（2026-11-02，搜索类型统一）
+
+- SearchDefinition 的 definitionType 统一为官方 PSPROJECTITEM.OBJECTTYPE：Record=0、Field=2、SQL=30、应用包=57；Project 容器改用 definitionKind=project。旧1/65/104/105明确拒绝并提供迁移提示，不做容易冲突的别名。
+- CLI 搜索、健康探测和应用包删除后搜索共用编号模块；成功响应含 definitionTypeScheme 标识以识别服务端契约。接口参数改变，客户端与服务端须同步部署，其他未升级环境不能沿用旧编号。
+- 修正视图 SQL 修改/删除返回的工程成员，以及 CLI 兜底登记：类型30、SQLTYPE=2，不能将 SQLID 键类型65作为工程类型。保留原始版本和独立回读机制。
+- panwx25与jt-dev各22请求/77断言、合计30步CLI通过；完整原生导出305成员/299实例/100程序，仅两个源码和编译程序改变，工程成员集合及原导出迁移标记保留。本次验收及部署范围见开发项目 search-objecttype-20261102；未发布 GitHub，不覆盖历史候选或正式包。
+
+## 2.0.4-rc.1（2026-11-01，本地 UAT 验收候选）
+
+- 基准 XLAT 写入固定使用事务基准语言，成功和异常均恢复原会话语言，避免 ENG 登录下新增/覆盖相关语言行导致提交后 CLI 校验失败。
+- Page 增量 Edit/DDL 默认坐标为 left=80、top=20，默认宽 120、高 20；按最终左上角生成省略的右下角，拒绝负坐标及反向矩形，标签坐标下限为 0。
+- 消息目录基准写入自动使用基准语言事务；交付 CI 缺少 Methods 程序时使用标准集合 InsertItem/DeleteItem 和 Save，额外核对有效 AddMessage/DeleteMessage 授权，不复制或修改系统 CI。处理空集的默认占位行、空集重新新增和末条消息删除；末条在 CI Save 权限检查后用精确原生 Record 清理基准及翻译并更新 PPC 缓存版本，保留集头。
+- Menu Delete_Mit 在已测原生管理器只改变内存集合；新增基准语言下的精确项目/翻译 Record 删除，继续使用 MenuDefn 保存维护版本和缓存，物理回读确认后才清理所属程序并报告成功。
+- 修改范围为四个运行类，操作/URI/现有 CLI 参数和 100 个运行类数量不变。已在 panwx25 / 8.60.10 与 jt-dev / 8.57 实测；本候选未发布 GitHub，历史发行包保留，UAT 尚未部署和验收。
+
 ## 2.0.3（2026-11-01，PeopleTools 8.55 兼容与原生角色交付）
 
 - 在开发端将两套角色加入核心工程（类型 19），四个角色/许可权描述统一为 PsCli读取/写入角色、PsCli读取/写入许可权；核心变为 305 成员 / 299 实例 / 100 程序。hcmdmo / 8.55 直接 Copy 实测跳过两个角色，使用同批原生 DAT 补导，保留原有用户成员；安装流程和校验器相应区分原生工程角色与旧客户端补导。

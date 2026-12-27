@@ -12,8 +12,10 @@ peoplesoft_api.py — PeopleSoft IB REST 命令行工具 封装
 """
 
 import sys, os, json, base64, re, urllib.request, urllib.error, argparse, time, getpass, tempfile
+import http.client
 from pathlib import Path
 from urllib.parse import urlparse
+from definition_types import OBJECT_TYPES, SEARCH_TYPE_SCHEME, search_request
 
 # ── 输出编码 ──────────────────────────────────────────
 # 管道/重定向时强制 UTF-8：Windows 中文环境默认 cp936，会让已正确解码的中文在
@@ -97,8 +99,12 @@ def _cache_path(environment, multi_env):
     return TOKEN_CACHE_DIR / f".ps_token_cache.{safe}.json"
 
 
-def _load_runtime():
+def _load_runtime(environment=None):
     doc = _read_config()
+    if environment is not None:
+        if "environments" not in doc and environment != "default":
+            raise ValueError("单环境配置只能选择 default。")
+        doc = dict(doc, active_environment=environment)
     doc, environment, selected, multi_env = _select_runtime(doc)
     return doc, environment, selected, multi_env, _cache_path(environment, multi_env)
 
@@ -129,11 +135,11 @@ except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
     NODE = DEFAULT_NODE
 
 
-def _reload_runtime():
-    """Reload the active environment after env use changes config.json."""
+def _reload_runtime(environment=None):
+    """Reload the current environment or select one for this process only."""
     global _CONFIG_DOC, ENVIRONMENT, _cfg, MULTI_ENV, TOKEN_CACHE, _RUNTIME_ERROR
     global BASE_URL, USERNAME, PASSWORD, NODE
-    _CONFIG_DOC, ENVIRONMENT, _cfg, MULTI_ENV, TOKEN_CACHE = _load_runtime()
+    _CONFIG_DOC, ENVIRONMENT, _cfg, MULTI_ENV, TOKEN_CACHE = _load_runtime(environment)
     BASE_URL = str(_cfg["pia_base_url"]).rstrip("/")
     USERNAME = _cfg["username"]
     PASSWORD = _cfg.get("password", "")
@@ -170,8 +176,8 @@ def _write_config(doc):
 def _active_project():
     """当前环境记录的活动 Project；没有记录时返回 None。"""
     name = _cfg.get("active_project")
-    if not name:
-        # Earlier public releases stored Project choices outside config.json.
+    if "active_project" not in _cfg:
+        # An explicit empty choice disables fallback to older project selections.
         try:
             legacy = json.loads(PROJECT_STATE_PATH.read_text(encoding="utf-8"))
             entry = legacy.get(ENVIRONMENT, {}) if isinstance(legacy, dict) else {}
@@ -181,20 +187,29 @@ def _active_project():
     return str(name) if name else None
 
 
-def _set_active_project(project_name):
+def _set_active_project(project_name, *, only_if=None):
     """把 project_name 记为当前环境的活动 Project（写回 config.json）。"""
     doc = _read_config()
     environments, active, is_multi_env = _environment_map(doc)
     if not is_multi_env:
         # 旧单环境 schema 在首次写入时升级为 environments 结构。
         doc = {k: v for k, v in doc.items() if k != "peoplesoft"}
-    entry = dict(environments.get(active) or {})
-    entry["active_project"] = project_name
-    environments[active] = entry
+    # A per-process selection can differ from the default in config.json.
+    # Never let remembering a Project redirect subsequent requests.
+    target = ENVIRONMENT
+    current = environments.get(target)
+    if (not isinstance(current, dict)
+            or any(current.get(key) != _cfg.get(key) for key in ("pia_base_url", "username", "node"))):
+        raise PSAPIError("当前环境配置已变化，未记忆工程。请重新核对环境和已完成的操作。")
+    # A user may have selected another project while a deletion was in flight.
+    if only_if is not None:
+        if _active_project() != only_if or current.get("active_project", only_if) != only_if:
+            return
+    environments[target] = dict(current, active_project=project_name)
     doc["environments"] = environments
     doc["active_environment"] = active
     _write_config(doc)
-    _reload_runtime()
+    _reload_runtime(target)
 
 
 class PSAuthError(RuntimeError):
@@ -236,6 +251,12 @@ def _ib_failure_reason(text):
     if "routing corresponding" in flat.lower():
         return "routing", "接口未部署 —— 参考 references/01-auth-api.md#安装 导入 AD 工程"
     lowered = flat.lower()
+    if (re.search(r"(?<!\d)158,\s*55(?!\d)", flat) or "invalid signon time" in lowered
+            or "用户名未在数据库中定义" in flat or "数据库中未定义用户名" in flat):
+        return "identity", (
+            "请核对实际登录账号、锁定状态和有效登录时段。即使 PSTOKEN 登录成功，"
+            "仅有操作授权也可能缺少登录时段。用同一账号在 PIA 核对登录提示。"
+        )
     if "未经授权" in flat or any(t in lowered for t in (
         "not authorized", "not authorised", "access denied", "permission denied",
     )):
@@ -247,22 +268,54 @@ def _ib_failure_reason(text):
 
 
 # ── Token 缓存 ────────────────────────────────────────
-def _load_cached_token():
-    if TOKEN_CACHE.exists():
-        try:
-            cache = json.loads(TOKEN_CACHE.read_text(encoding="utf-8"))
-            if time.time() - cache.get("ts", 0) < TOKEN_CACHE_TTL:
-                return cache.get("token")
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            pass
-    return None
+def _cached_session():
+    """Keep a requested language across renewal, including after token expiry."""
+    try:
+        cache = json.loads(TOKEN_CACHE.read_text(encoding="utf-8"))
+        if not isinstance(cache, dict):
+            return None, None
+        language = cache.get("language")
+        if language is not None and (not isinstance(language, str) or not re.fullmatch(r"[A-Z]{3}", language)):
+            return None, None
+        token = cache.get("token")
+        valid = time.time() - cache.get("ts", 0) < TOKEN_CACHE_TTL
+        return token if valid and isinstance(token, str) else None, language
+    except (OSError, TypeError, ValueError):
+        return None, None
 
-def _save_token(token):
-    TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True)
-    TOKEN_CACHE.write_text(
-        json.dumps({"token": token, "ts": time.time()}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+
+def _save_token(token, language=None):
+    cache = {"token": token, "ts": time.time()}
+    if language:
+        cache["language"] = language
+    _write_json_atomic(TOKEN_CACHE, cache)
+
+
+def _login_request(credentials, language):
+    url = _ib_url("PSTOKEN.v1/")
+    headers = {"Authorization": f"Basic {credentials}"}
+    if not language:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers),
+                                      timeout=PROBE_TIMEOUT).read()
+    # urllib changes LanguageCd to Languagecd. Keep the exact spelling for existing
+    # handlers and send the same public language code in the URI for older gateways.
+    target = urlparse(url)
+    if (target.scheme not in ("http", "https") or not target.hostname or target.username
+            or target.password or target.params or target.query or target.fragment):
+        raise PSAuthError("登录地址无效，请检查环境配置。")
+    cls = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+    conn = cls(target.hostname, target.port, timeout=PROBE_TIMEOUT)
+    try:
+        headers["LanguageCd"] = language
+        conn.request("GET", target.path + "?LanguageCd=" + language, headers=headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise PSAuthError(f"指定语言登录失败，HTTP {response.status}。")
+        return response.read()
+    except http.client.HTTPException as exc:
+        raise PSAuthError("指定语言登录时收到无效 HTTP 响应。") from exc
+    finally:
+        conn.close()
 
 
 def _artifact_dir():
@@ -294,22 +347,32 @@ def _safe_filename(value, fallback="artifact"):
 
 
 def _cache_artifact(name, suffix, text):
-    """Cache a read-only code/SQL response and return its absolute path."""
-    path = (_artifact_dir() / (_safe_filename(name) + suffix)).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text or "", encoding="utf-8")
-    return path
+    """Create a separate working copy on every read, preserving SQL line endings."""
+    from edit_snapshots import publish, unique
+    path = unique(_artifact_dir() / (_safe_filename(name) + suffix))
+    try:
+        return publish(path, (text or "").encode("utf-8"))
+    except OSError as exc:
+        raise PSAPIError("无法创建独立的编辑文件，已有文件未覆盖。") from exc
 
-def get_token(force_refresh=False):
+
+def get_token(force_refresh=False, language=None):
     """获取 PS_TOKEN（优先使用 11 小时缓存，过期自动刷新）。
 
     失败时抛 PSAuthError，不直接 sys.exit —— _api_call() 依赖 get_token() 抛异常
     来实现「token 过期则强制刷新一次」的重试，在这里退出会架空那段逻辑。
     由 main() 统一收口打印。
     """
-    cached = _load_cached_token()
-    if cached and not force_refresh:
-        return cached
+    if language is None:
+        cached, language = _cached_session()
+        if cached and not force_refresh:
+            return cached
+    elif isinstance(language, str) and language.upper() == "DEFAULT":
+        language = None
+    elif isinstance(language, str) and re.fullmatch(r"[A-Za-z]{3}", language):
+        language = language.upper()
+    else:
+        raise PSAuthError("语言应为三位 PeopleSoft 语言代码，例如 ZHS、ENG，或 DEFAULT。")
     if not PASSWORD:
         raise PSAuthError(
             "当前环境在 config.json 中没有保存密码，无法换取 PS_TOKEN。",
@@ -320,12 +383,8 @@ def get_token(force_refresh=False):
             ),
         )
     credentials = base64.b64encode(f"{USERNAME}:{PASSWORD}".encode()).decode()
-    req = urllib.request.Request(
-        _ib_url("PSTOKEN.v1/"),
-        headers={"Authorization": f"Basic {credentials}"}
-    )
     try:
-        raw = urllib.request.urlopen(req, timeout=PROBE_TIMEOUT).read()
+        raw = _login_request(credentials, language)
     except urllib.error.HTTPError as exc:
         # 4xx/5xx：网关级失败，响应体里就是「Routing 缺失」或「未经授权」原文。
         # 必须走 _safe_decode —— PIA 默认 GBK，按 UTF-8 解会让中文提示变乱码。
@@ -349,20 +408,31 @@ def get_token(force_refresh=False):
     try:
         resp = json.loads(_clean_json_text(text))
     except json.JSONDecodeError as exc:
+        if language:
+            raise PSAuthError("指定语言登录未返回有效的 JSON，未替换原会话。") from exc
         # HTTP 200 但返回 HTML（PIA 网关错误页），原文透出供 Agent 匹配
         detail = text.strip() or "认证接口返回了非 JSON 响应。"
         _, hint = _ib_failure_reason(detail)
         raise PSAuthError(detail, hint=hint) from exc
 
-    token = (resp.get("data") or {}).get("psToken")
-    if not token:
+    if not isinstance(resp, dict):
+        raise PSAuthError("登录响应格式无效，未替换原会话。")
+    data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+    token = data.get("psToken")
+    if not isinstance(token, str) or not token or resp.get("code", 0) not in (0, "0"):
         # 业务级失败，例如 {"code":-1,"message":"Invalid username or password"}
         raise PSAuthError(
-            str(resp.get("message") or "").strip() or text.strip(),
-            hint="请检查当前环境的用户名和密码是否正确。",
+            str(resp.get("message") or "").strip() or "登录失败，未取得有效会话。",
+            hint="请核对已安装语言和登录处理类。" if language else "请检查当前环境的用户名和密码是否正确。",
         )
-    _save_token(token)
+    if language and data.get("language") != language:
+        raise PSAuthError(
+            f"登录响应未确认请求的语言 {language}，未替换原会话。",
+            hint="请核对 PSTOKEN 的 LanguageCd 支持及登录处理类版本。",
+        )
+    _save_token(token, language)
     return token
+
 
 def _safe_decode(raw_bytes):
     """安全解码 API 响应字节。
@@ -601,9 +671,11 @@ def _load_json_arg(spec, label):
 
 # ── auth ──────────────────────────────────────────────
 def cmd_auth(args):
-    get_token(force_refresh=args.refresh)
-    action = "refreshed" if args.refresh else "ready"
+    get_token(force_refresh=args.refresh, language=args.language)
+    action = "refreshed" if args.refresh or args.language else "ready"
     print(f"PS_TOKEN {action} for environment: {ENVIRONMENT}")
+    if args.language:
+        print(f"Language: {args.language.upper()}")
     print("Token cached. Reused for up to 11 hours; server token is usually valid for 12 hours.")
 
 
@@ -680,7 +752,7 @@ def _build_probes(package_root="C_META_DATA_PKG", record="JOB", component="JOB_D
     """
     probes = (
         ("AI_SEARCH_DEFN_POST", "AI_SEARCH_DEFN.v1/", {
-            "definitionType": 104, "definitionName": package_root,
+            **search_request("apppkg", package_root),
         }),
         ("AI_OPER_APP_PKG_POST", "AI_OPER_APP_PKG_POST.v1/", {
             "packageRoot": package_root, "operationType": "default",
@@ -782,6 +854,16 @@ def cmd_preflight(args):
     active = _active_project()
     print(f"  [3] 工作 Project    {'OK' if active else '未设置'}    {active or ''}".rstrip())
 
+    if not auth_reason and not failures:
+        import server_capabilities as capabilities
+        try:
+            summary = capabilities.describe(capabilities.fetch(sys.modules[__name__]))
+            print("  [4] 服务端能力（独立于写权限）")
+            for line in summary.splitlines():
+                print("      " + line)
+        except (PSAPIError, PSAuthError):
+            print("  [4] 服务端能力未确认，运行 capabilities 查看原因。")
+
     if failures:
         print("\n  FAIL 详情：")
         for operation, detail in failures:
@@ -793,6 +875,8 @@ def cmd_preflight(args):
         print("NEXT: 修正目标环境的 IB 本地节点配置，然后重跑 preflight。")
     elif auth_kind == "routing":
         print("NEXT: 该环境缺少元数据 Api。读 references/01-auth-api.md#安装 导入 AD 工程。")
+    elif auth_kind == "identity" or any("有效登录时段" in detail for _, detail in failures):
+        print("请先核对用户概要和有效登录时段，再刷新会话并复测读取接口。")
     elif auth_kind == "authz":
         print("NEXT: 接口已部署但授权不足。读 references/01-auth-api.md#授权 完成授权，"
               "然后重跑本命令确认全部通过。")
@@ -974,7 +1058,7 @@ def _init_config(args):
         entry["node"] = node.strip()
     elif isinstance(previous, dict) and previous.get("node"):
         entry["node"] = previous["node"]
-    if isinstance(previous, dict) and previous.get("active_project"):
+    if isinstance(previous, dict) and "active_project" in previous:
         # 覆盖已有环境时保留上次使用的 Project。
         entry["active_project"] = previous["active_project"]
     environments[name] = entry
@@ -1068,28 +1152,34 @@ def cmd_env(args):
         print("PS_TOKEN refreshed and cached.")
 
 # ── search ────────────────────────────────────────────
+def _search_items(request):
+    payload = dict(request)
+    while True:
+        data = _api_call("AI_SEARCH_DEFN.v1/", payload)
+        if data.get("definitionTypeScheme") != SEARCH_TYPE_SCHEME:
+            raise PSAPIError("目标 SearchDefinition 尚未统一为 PSPROJECTITEM.OBJECTTYPE；请同步部署服务端与 CLI。")
+        yield from data.get("list", [])
+        if not data.get("hasMore"):
+            return
+        offset = data.get("nextOffset")
+        if type(offset) is not int or offset <= payload.get("offset", 0):
+            raise PSAPIError("搜索响应的下一页位置无效。")
+        payload["offset"] = offset
+
 def cmd_search(args):
-    type_map = {
-        "record": 1, "field": 2, "sql": 65, "apppkg": 104, "project": 105
-    }
-    if args.type not in type_map:
+    if args.type not in (*OBJECT_TYPES, "project"):
         print(f"Unknown type: {args.type}. Use: record, field, sql, apppkg, project", file=sys.stderr)
         sys.exit(1)
-    payload = {"definitionType": type_map[args.type]}
-    if args.name:
-        payload["definitionName"] = args.name
+    payload = search_request(args.type, args.name)
     if args.desc and args.type == "record":
         payload["recordDescr"] = args.desc
     if args.desc and args.type == "apppkg":
         payload["appPackageDescr"] = args.desc
     if args.desc and args.type == "project":
         payload["projectDescr"] = args.desc
-    data = _api_call("AI_SEARCH_DEFN.v1/", payload)
-    items = data.get("list", [])
-    if not items:
-        print("(no results)")
-        return
-    for item in items:
+    any_result = False
+    for item in _search_items(payload):
+        any_result = True
         if args.type == "record":
             print(f"{item.get('recordName', '?')}  |  {item.get('recordDescr', '')}")
         elif args.type == "field":
@@ -1097,9 +1187,15 @@ def cmd_search(args):
         elif args.type == "sql":
             print(f"{item.get('sqlId', '?')}  type={item.get('sqlType', '?')}")
         elif args.type == "apppkg":
-            print(f"{item.get('packageId', '?')}  |  {item.get('descr', '')}")
+            path = [item.get("packageRoot"), item.get("qualifyPath"), item.get("packageId")]
+            if path[1] == ".":
+                path = [path[2]]
+            label = ":".join(x for x in path if x and x not in (".", ":"))
+            print(f"{label}  |  {item.get('descr', '')}")
         elif args.type == "project":
             print(f"{item.get('projectName', '?')}  |  {item.get('projectDescr', '')}")
+    if not any_result:
+        print("(no results)")
 
 # ── app-pkg ───────────────────────────────────────────
 def cmd_app_pkg(args):
@@ -1454,10 +1550,20 @@ def main():
     # auth
     p = sub.add_parser("auth", help="获取或刷新 PS_TOKEN")
     p.add_argument("--refresh", action="store_true", help="忽略缓存，调用 PSTOKEN.v1")
+    p.add_argument("--language", help="切换当前环境的登录语言并刷新会话，例 ZHS、ENG。DEFAULT 恢复账号默认语言。")
 
     # preflight
     p = sub.add_parser("preflight", help="体检：报告当前环境距离可用还差什么，并给出下一步（只读）")
     p.add_argument("--refresh", action="store_true", help="探测前刷新 PS_TOKEN")
+
+    p = sub.add_parser("capabilities", help="只读查询当前服务端的 Record、Page 和 Portal 能力")
+    p.add_argument("--json", action="store_true", help="输出机器可读的能力声明")
+
+    p = sub.add_parser("deployment", help="只读核对安装基线、补丁覆盖关系、程序源码和能力声明")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--offline", action="store_true", help="只核对随包文件与清单，不访问服务器")
+    group.add_argument("--environment", help="仅本次检查使用指定环境，不修改默认环境")
+    p.add_argument("--json", action="store_true", help="输出清单、哈希及核对结果")
 
     # healthcheck
     p = sub.add_parser("healthcheck", help="无数据写入地验证认证及必需操作；SQL 写操作可选")
@@ -1494,17 +1600,17 @@ def main():
 
     # app-pkg
     p = sub.add_parser("app-pkg", help="维护应用包")
-    p.add_argument("op", choices=["struct", "view-code", "modify-code", "delete-code", "create-root", "insert-class", "insert-package", "delete-class", "delete-package", "delete-root"])
+    p.add_argument("op", choices=["struct", "view-code", "modify-code", "delete-code", "create-root", "modify-root", "insert-class", "insert-package", "delete-class", "delete-package", "delete-root"])
     p.add_argument("pkg")
     p.add_argument("classpath", nargs="?")
     p.add_argument("file", nargs="?")
 
-    p.add_argument("--descr", help="create-root 的根包描述，最长 30 字符")
-    p.add_argument("--comment", help="create-root 的根包说明")
+    p.add_argument("--descr", help="创建或按登录语言修改根包描述，最长 30 字符")
+    p.add_argument("--comment", help="创建或按登录语言修改根包备注")
     p.add_argument("--snapshot", help="先前 struct/view-code 生成的版本快照 JSON；创建根包也需先读取不存在名称")
-    p.add_argument("--json", action="store_true", help="struct 返回完整树与原生版本信息")
+    p.add_argument("--json", action="store_true", help="struct 返回完整树，view-code 返回程序、版本及编辑文件和快照路径")
     p.add_argument("--project", help="写操作迁移登记工程，默认当前工程")
-    p.add_argument("--dry-run", action="store_true", help="返回删除计划，不删除定义或登记工程")
+    p.add_argument("--dry-run", action="store_true", help="预演修改根包文本或删除，不保存或登记工程")
     p.add_argument("--output", help="保存写入或删除结果 JSON")
 
     # sql
@@ -1532,7 +1638,7 @@ def main():
     # ae
     p = sub.add_parser("ae", help="维护 AE 定义")
     p.add_argument("op", choices=[
-        "struct", "create", "insert-section", "insert-step", "insert-action",
+        "struct", "create", "modify", "insert-section", "insert-step", "insert-action",
         "view-sql", "modify-sql", "view-code", "modify-code", "delete-code",
         "insert-state-record", "insert-temp-table", "delete-section", "delete-step", "delete-action"
     ])
@@ -1553,7 +1659,7 @@ def main():
     p.add_argument("--is-default", choices=["Y", "N"], default="N", help="State Record 是否默认")
 
     p.add_argument("--project", help="AE 写入登记工程，默认当前工程")
-    p.add_argument("--dry-run", action="store_true", help="验证删除范围和原始版本，不删除或登记")
+    p.add_argument("--dry-run", action="store_true", help="预演修改 AE 程序头或删除，不保存或登记")
     p.add_argument("--output", help="保存 AE 结构快照或写入验证结果 JSON")
 
     # component
@@ -1620,9 +1726,10 @@ def main():
 
     # record
     p = sub.add_parser("record", help="维护 Record 定义")
-    p.add_argument("op", choices=["struct", "create", "modify", "build", "alter", "create-view", "view-sql", "modify-sql", "view-code", "modify-code", "delete-code", "delete", "delete-field"])
+    p.add_argument("op", choices=["struct", "diff", "merge", "create", "modify", "build", "alter", "create-view", "view-sql", "modify-sql", "view-code", "modify-code", "delete-code", "delete", "delete-field"])
     p.add_argument("recname")
-    p.add_argument("file", nargs="?")
+    p.add_argument("file", nargs="?", help="diff 预览目标 JSON，merge 按首次读取的基线三方比较并另存无冲突补丁")
+    p.add_argument("--delete-unlisted", action="store_true", help="仅 diff，预览另行删除未列出字段的影响")
     p.add_argument("--fieldname")
     p.add_argument("--event")
 
@@ -1630,24 +1737,27 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="只核对定义/字段/程序删除计划，不删除或登记")
     p.add_argument("--output", help="保存写入或删除的验证结果 JSON")
 
+    p.add_argument("--draft", help="仅 struct，新建绑定本次读取版本的空 JSON 补丁文件")
     p.add_argument("--snapshot", help="读取时的版本快照；代码/SQL 默认使用输入文件旁的 .snapshot.json")
-    p.add_argument("--json", action="store_true", help="输出结构 JSON 与版本快照路径")
+    p.add_argument("--json", action="store_true", help="输出结构、事件或视图 SQL 的 JSON，含版本快照和相应编辑文件路径")
 
     # field
     p = sub.add_parser("field", help="维护 Field 定义、版本快照及明确删除")
-    p.add_argument("op", choices=["struct", "create", "modify", "delete", "delete-label", "list-xlat", "add-xlat", "modify-xlat", "delete-xlat"])
+    p.add_argument("op", choices=["struct", "merge", "create", "modify", "delete", "delete-label", "list-xlat", "add-xlat", "modify-xlat", "translate-xlat", "delete-xlat"])
     p.add_argument("name")
     p.add_argument("file", nargs="?")
+    p.add_argument("--draft", help="仅 struct，新建绑定本次读取版本的空 JSON 补丁文件")
     p.add_argument("--label-id", help="delete-label 要删除的 Label ID")
     p.add_argument("--replacement-label-id", help="删除默认 Label 时指定已有替代标签")
     p.add_argument("--value", help="XLAT 值，按字段长度限制为 1–4 字符")
+    p.add_argument("--language", help="仅 translate-xlat 必填，指定非基准译文的语言代码，例如 ENG 或 ZHS")
     p.add_argument("--effdt", help="XLAT 精确生效日期 YYYY-MM-DD；新增默认为 1900-01-01")
     p.add_argument("--long-name", help="XLAT Long Name，最长 30 字符")
     p.add_argument("--short-name", help="XLAT Short Name，最长 10 字符")
     p.add_argument("--status", choices=["A", "I"], help="XLAT 状态：A=有效，I=无效")
     p.add_argument("--snapshot", help="struct 返回的版本快照")
     p.add_argument("--project", help="写后登记工程，默认当前工程")
-    p.add_argument("--dry-run", action="store_true", help="只核对删除计划，不删除或登记")
+    p.add_argument("--dry-run", action="store_true", help="预演 XLAT 写入或删除计划，不保存或登记")
     p.add_argument("--output", help="保存验证结果 JSON")
     p.add_argument("--json", action="store_true", help="输出结构 JSON")
 
@@ -1659,8 +1769,9 @@ def main():
     p.add_argument("--max-rows", type=int, help="最多返回行数，默认 200，上限 1000；<=0 使用默认值")
 
     # project
-    p = sub.add_parser("project", help="维护 Project 定义（AI_OPER_PROJECT_DEFN_POST）")
-    p.add_argument("op", choices=["create", "insert-item", "update-item", "delete-item", "modify", "struct", "use", "current"])
+    p = sub.add_parser("project", help="维护 Project 定义，validate 只读核对工程成员与源定义",
+                       description="project validate 只读核对工程。project delete NAME 按原始快照删除工程及其成员关系，保留成员定义。")
+    p.add_argument("op", choices=["create", "insert-item", "update-item", "delete-item", "modify", "delete", "struct", "validate", "use", "current"])
     p.add_argument("projectname", nargs="?", help="Project 名称；current 时省略")
     p.add_argument("--snapshot", help="project struct 生成的原始快照")
     p.add_argument("--dry-run", action="store_true", help="校验并回滚 Project 写入")
@@ -1692,8 +1803,9 @@ def main():
 
     # page
     p = sub.add_parser("page", help="维护 Page 定义（AI_OPER_PAGE_DEFN_POST）")
-    p.add_argument("op", choices=["struct", "view-code", "modify-code", "delete-code", "create", "modify-props", "add-control", "del-control", "find", "mod-control", "structure", "apply"])
+    p.add_argument("op", choices=["struct", "view-code", "modify-code", "delete-code", "create", "modify-props", "add-control", "del-control", "find", "mod-control", "structure", "apply", "diff"])
     p.add_argument("pagename")
+    p.add_argument("target", nargs="?", help="仅 diff，与 page structure 文件只读比较，也可用 --file")
     p.add_argument("--name", help="structure/apply 的目标 Page 名（默认沿用文件内名称）")
     p.add_argument("--create", action="store_true", help="apply 时按新建页面处理（目标名必须不存在）")
     p.add_argument("--delete-unlisted", action="store_true", help="apply 同步时删除文件中未列出的既有控件")
@@ -1702,7 +1814,7 @@ def main():
     p.add_argument("--columns", help="Disabled Grid prototype option: comma-separated field names")
     p.add_argument("--rec")
     p.add_argument("--field")
-    p.add_argument("--label-text")
+    p.add_argument("--label-text", help="按显示文字查找。修改已有网格或分组框时只接受固定标题，按登录语言保存。")
     p.add_argument("--label-id")
     p.add_argument("--left", type=int)
     p.add_argument("--top", type=int)
@@ -1785,12 +1897,18 @@ def main():
         )
 
     args = parser.parse_args()
+    if getattr(args, "draft", None) and args.op != "struct":
+        parser.error("--draft 只用于 record/field struct。")
+    if args.cmd == "page" and args.op != "diff" and args.target is not None:
+        parser.error("仅 page diff 接受第二个位置参数，其他操作请使用 --file。")
+    if args.cmd == "record" and args.op != "diff" and args.delete_unlisted:
+        parser.error("Record 仅 diff 支持 --delete-unlisted，删除字段请使用 delete-field。")
 
     global REQUEST_TIMEOUT
     REQUEST_TIMEOUT = args.timeout
 
-    # `env init` is the one command allowed to run without an existing config.
-    if not (args.cmd == "env" and args.op == "init"):
+    # Deployment also supports offline inspection or a process-local environment.
+    if args.cmd != "deployment" and not (args.cmd == "env" and args.op == "init"):
         _require_runtime()
 
     # 路由
@@ -1806,6 +1924,23 @@ def main():
 
 
 def _dispatch(args):
+    # Block output aliases before any database operation, including ordinary results.
+    output = getattr(args, "output", None)
+    # page apply uses the stricter report-path check before its first request.
+    # Let it return the same single JSON result for a path conflict as for other failures.
+    page_apply = args.cmd == "page" and args.op == "apply"
+    if output and not page_apply and getattr(args, "op", None) not in ("diff", "validate"):
+        from edit_snapshots import protected
+        path = Path(output).resolve()
+        if path == CONFIG_PATH.resolve() or protected(path):
+            raise PSAPIError("输出会覆盖编辑稿或快照，请另选文件名。")
+        for key in ("snapshot", "file", "content_file", "sqltext_file", "comment_file", "input_file", "source_snapshot", "draft"):
+            arg = getattr(args, key, None)
+            if isinstance(arg, str) and not arg.lstrip().startswith(("{", "[")) and path == Path(arg).resolve():
+                raise PSAPIError("输出路径不能与编辑输入重合。")
+    if (args.cmd, getattr(args, "op", None)) in (("record", "diff"), ("page", "diff"), ("project", "validate")):
+        from definition_preview import command
+        return command(sys.modules[__name__], args)
     if args.cmd in ("service", "service-op", "menu", "message-catalog", "portal", "html", "image", "stylesheet", "ci"):
         from object_operations import execute
         return execute(sys.modules[__name__], args)
@@ -1815,6 +1950,12 @@ def _dispatch(args):
         cmd_auth(args)
     elif args.cmd == "preflight":
         cmd_preflight(args)
+    elif args.cmd == "capabilities":
+        from server_capabilities import command
+        return command(sys.modules[__name__], args)
+    elif args.cmd == "deployment":
+        from deployment import command
+        return command(sys.modules[__name__], args)
     elif args.cmd == "healthcheck":
         cmd_healthcheck(args)
     elif args.cmd == "env":

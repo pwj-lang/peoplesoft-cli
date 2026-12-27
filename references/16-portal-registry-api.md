@@ -1,12 +1,16 @@
 # 门户注册表
 
+显式传入 CREF 的 `properties.IsVisible`（包括 false）时，CLI 查询[服务端能力](01-auth-api.md#服务端能力)。声明协议下要求 `portal.crefVisibility=true`，缺失或为 false 均在请求写入前停止。旧版列表接口沿用原流程，实际保存后仍需独立回读。磁贴默认值查看 `portal.crefGroupletDefaults`。
+
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
-## 原始版本保护（2026-10-29）
+## 门户定义的数据库版本
 
-Folder/CREF/Link 的全部已开放写入，包括创建、属性修改、移动、属性/权限增删和已有精确删除，都强制原始 expectedVersion。view/struct/exists 返回 version（por1:）、managedVersionControl=1 及完整 PortalName/RefType/name 的 versionKeys；不存在名称也返回原始版本。缺少/空版本428，过期409。PRSM 锁内比较保存，失败回滚。
+Folder、CREF 和 Link 按 PortalName、RefType、对象名读取 PSPRSMDEFN.VERSION。Portal Link 与 CREF 使用 RefType=C。新对象缺席时提交显式 null，修改和删除使用原始数字。协议标记为 managedVersionControl=2。
 
-令牌覆盖对象、翻译、属性/值、权限、隐藏/系统属性及删除等原生行，并包含祖先与继承权限、直接子项、CREF引用链接和Link目标状态。因此子项、继承权限或链接目标变化也可能使旧快照失效。创建和移动仍校验目标父目录、访问权限和循环；不因此开放文件夹删除。
+移动时 expectedRelatedVersions 携带源和目标 Folder 的原始版本，创建提供目标父目录，Link 编辑还提供链接目标版本。Folder 权限写入对整棵受影响子树核对 expectedDescendantVersions。先读取目标父目录或 CREF，CLI 直接写入会使用原有快照。
 
 CLI 先 struct/view，创建也先读取不存在名称；原始快照绑定环境、服务器、节点、账号和完整门户键。写入仅使用此前缓存或 --snapshot，exists 不刷新编辑缓存。409 保留原稿与快照、另存最新结构，不自动换基线重试；保存后独立回读，再登记完整55类型工程键。
 
@@ -38,7 +42,33 @@ python scripts/peoplesoft_api.py portal delete-permission C_MY_DOCS --type cref 
 python scripts/peoplesoft_api.py portal delete C_MY_DOCS --type cref --project MY_PROJECT
 ```
 
-复杂结构用 --file；通用规则见 [通用规则](12-service-defn-api.md#通用规则)。主要可写属性：PrntObjName（父目录）、SeqNum（顺序）、LabelName、Descr、IsPublic（0/1）、IsVisible（boolean）、URLLogical、CntPrvName（节点）、CrefUsageType、CrefURLType、CrefTemplateType、CrefStorageType、TemplateName、StorageName、URISeg1~4、EffectiveDate/CreationDate/ExpirationDate（字符串）、Product、Fluid、SmallFFOpt。IsLink 为派生类型，不用它作为创建 Link 的开关；键和根目录只读。
+复杂结构用 --file；通用规则见 [通用规则](12-service-defn-api.md#通用规则)。主要可写属性：PrntObjName（父目录）、SeqNum（顺序）、LabelName、Descr、IsPublic（原生三态：0公共、1作者权限、2仅许可权）、IsVisible（boolean）、URLLogical、CntPrvName（节点）、CrefUsageType、CrefURLType、CrefTemplateType、CrefStorageType、TemplateName、StorageName、URISeg1~4、EffectiveDate/CreationDate/ExpirationDate（字符串）、Product、Fluid、SmallFFOpt。IsLink 为派生类型，不用它作为创建 Link 的开关；键和根目录只读。
+
+### 内容参考在导航中的可见性
+
+PANWX25 的 `C_META_FIX_20261216B` 已验证 CREF 创建和修改的 `properties.IsVisible`。传 JSON 布尔值 `false` 勾选 PIA 中的导航隐藏项，传 `true` 恢复可见。新建省略时默认可见，修改省略时保留原值。可见性与 `IsPublic` 访问权限分别维护，隐藏不会撤销访问权限。
+
+2.1.0 支持 Folder 的 IsVisible，已在本地 8.55 和 8.60 验证。旧版可能只支持 CREF，写入后务必独立读取并重开文件夹管理页面。排序号 `SeqNum` 只接受 0 至 9999 的整数，包含 ChildFldr 和 ChildCref。超过 4 位即使能落库，也可能导致整个结构和内容列表报 (2,119)。文件夹删除仍未开放。
+
+系统保留属性 `PORTAL_HIDE_FROM_NAV` 由服务端维护，调用方使用 `IsVisible`，不要将其作为普通 Attr 写入。旧环境可能在预演时显示隐藏，保存后仍可见。保存后独立执行 `portal struct` 核对。
+
+### 创建内容参考的磁贴默认值
+
+PANWX25 自 2026-12-16 起，新建普通 CREF 同时初始化 `NuiData`。AD 在“产品”下方显示的第二个“URL 类型”默认为 `NONE`，“自动调整大小”和“禁用主热点”均为 `N`。主 URL 类型仍取 `CrefURLType`，已验证 `USCR` 和 `UPGE`。Folder、Link 及已有定义的修改不触发此初始化。
+
+### 安全状态与组件URL（2026-11-02修复）
+
+原生`IsPublic`不是布尔值：0为公共访问，1为作者权限，2为关闭公共和作者权限、按既有许可权控制。API只接受JSON数值整数0/1/2，拒绝布尔、字符串、null、数组/对象及其他值。新建默认1，作者记录为当前操作员；未指定安全属性的已有对象修改保持原状态，不批量迁移旧配置。
+
+CLI可用`--security public|author|permissions`明确选择三态，与`--public`互斥。`--public on`设置0；`--public off`对已有作者权限对象保留1，对已有公共/仅许可权对象设置2，不因关闭公共而新增作者权限；新建时off沿用作者默认1。JSON中显式IsPublic不能与CLI安全开关混用。旧CLI的on/off映射有误，必须随本次服务端同步更新；不能用原来的0/1布尔理解迁移。
+
+组件CREF（RMTE/UPGE）允许只传CntPrvName、URISeg1=Menu、URISeg2=Component、URISeg3=Market，由API生成`c/Menu.Component.Market`。只传匹配的组件URLLogical时可解析三个URI段；同时传URL与URI段时必须一致。组件只使用三个URI段，URISeg4留空，查询参数/片段放在URLLogical；改变URI而未显式传URL时重新生成路径并保留原查询参数/片段。普通非URL属性修改不重写现有URL。外部URL、脚本和Link不套组件拼接规则；远程目标CREF的空URL会在保存前明确拒绝。缺字段、不一致及非法安全值的dry-run同样拒绝。
+
+组件创建例子：
+
+```json
+{"properties":{"PrntObjName":"C_MY_FOLDER","LabelName":"功能配置","CntPrvName":"HRMS","CrefURLType":"UPGE","URISeg1":"MY_MENU","URISeg2":"MY_COMPONENT","URISeg3":"GBL","IsPublic":2}}
+```
 
 外部 URL CREF 使用 CrefUsageType=TARG、CrefURLType=UEXT、CrefStorageType=RMTE、URLLogical；不套门户模板时 CrefTemplateType=NONE。创建 CREF 默认初始化 TARG/RMTE/HTML，按实际展示需要覆盖模板类型。完全限定的外部 URL 不必填 PeopleSoft 节点。PeopleSoft Component URL 等复杂 CREF 应先读取同类定义，按当前环境节点和 URI 段明确配置；不能把菜单项保存当作门户注册完成。
 
@@ -72,3 +102,13 @@ Project=55，value1=PortalName、value2=F/C、value3=ObjName。tree 按 SeqNum/�
 [Oracle 8.60 Folder Properties](https://docs.oracle.com/cd/F70249_01/pt860pbr1/eng/pt/tpcr/FolderClassProperties-c07ff7.html)、[Portal Registry 示例](https://docs.oracle.com/cd/F70249_01/pt860pbr1/eng/pt/tpcr/PortalRegistryClassesExample-c07e73.html)。
 
 属性单值字符串与分号示例见 [Oracle Portal AttributeValue.Value](https://docs.oracle.com/cd/E24150_01/pt851h2/eng/psbooks/tpcr/htm/tpcr31.htm)。
+
+### 关联对象快照
+
+新建、修改、移动及删除单个对象时，可为相关父目录或目标 CREF 显式传入其 struct 返回的 `--related-snapshot FILE`。多个关联对象各传一次。主对象仍使用 `--snapshot`。例如移动链接前读取源链接与目标目录，源链接快照已含原父目录版本，另传目标目录的结构快照。创建链接时可同时传父目录和目标 CREF 两份快照。子项变更可能推进父目录版本，不能沿用创建子项之前的旧父目录快照。
+
+若已记录关联版本，新文件必须与它一致。传错环境、账号、对象类型、完整键，或重复传入、传入缺失对象时均拒绝。未传的关联项沿用原有版本保护，不自动重取最新版本代替原稿。
+
+### 安全性页的可编辑范围
+
+PORTAL_CREF_ADM 的 IsPermEditable 在本地节点 UPGE、USCR、WRKL 上返回否。内容引用链接也不允许直接维护权限。服务端拒绝这些对象的 Permission 集合补丁，包含命令行参数和 JSON 文件的单项写入。请按实际维护页检查对应对象的访问控制。目录上的权限变动需要独立检查是否级联，查看继承项不能代替核对直接授权。

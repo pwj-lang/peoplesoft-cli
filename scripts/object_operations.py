@@ -23,28 +23,34 @@ TYPES = {"service": 79, "operation": 80, "version": 82, "handler": 81,
 READS = {"struct", "view", "exists", "view-code", "view-permission", "plan-delete", "plan-configure", "validate", "tree", "wsdl"}
 
 
-def add_parsers(sub):
+def add_parsers(sub, *, commands=None):
     common = ["list", "struct", "exists", "create", "modify"]
     for command, choices in {
         "service": common + ["wsdl", "plan-delete", "delete"],
         "service-op": common + ["delete", "delete-child", "plan-delete", "plan-configure", "view-permission", "set-permission", "configure-rest", "configure-soap", "validate"],
         "menu": common + ["delete-item", "view-code", "modify-code", "delete-code"],
-        "message-catalog": ["list", "view", "struct", "exists", "create-set", "create", "modify", "delete"],
+        "message-catalog": ["list", "view", "struct", "exists", "create-set", "create", "modify", "delete", *SET_TRANSLATION_OPS],
         "portal": common + ["validate", "tree", "move", "delete", "set-attribute", "delete-attribute", "set-permission", "delete-permission"],
         "html": common,
         "image": ["struct", "exists", "clone"],
         "stylesheet": common,
         "ci": common + ["delete-item", "view-code", "modify-code", "delete-code"],
     }.items():
+        if commands is not None and command not in commands:
+            continue
         p = sub.add_parser(command, help=f"读取、新增和修改 {command} 定义")
         p.add_argument("op", choices=choices)
         p.add_argument("name", nargs="?", default="", help="定义名；list 使用名称前缀，省略则列出全部；消息目录使用消息集号")
         p.add_argument("--limit", type=int, default=50, help="list 每页 1..200 条")
         p.add_argument("--after", default="", help="list 下一页：上次结果的 nextAfter")
         p.add_argument("--file", help="UTF-8 JSON 补丁文件；modify-code 使用 PeopleCode 文本")
-        p.add_argument("--project", help="已确认的工作 Project；默认使用当前环境的活动项目")
+        p.add_argument("--project", help="写入及写入预演须指定工作 Project" if commands is not None
+                       else "已确认的工作 Project；默认使用当前环境的活动项目")
         p.add_argument("--dry-run", action="store_true", help="验证并返回计划，不保存")
         p.add_argument("--snapshot", help="先前读取的 JSON 快照；状态变化时拒绝保存")
+        if command in ("portal", "service-op"):
+            p.add_argument("--related-snapshot", action="append", metavar="FILE",
+                           help="单项写入关联对象的原始结构快照，例如目标父目录。多个对象分别传入")
         p.add_argument("--output", help="将完整 JSON 结果保存到文件")
         if command in ("html", "image", "stylesheet"):
             p.add_argument("--content-file", help="UTF-8 HTML/CSS 正文；允许显式空文件")
@@ -76,7 +82,7 @@ def add_parsers(sub):
             p.add_argument("--explanation-file")
             p.add_argument("--severity", choices=["Message", "Warning", "Error", "Cancel"])
             p.add_argument("--descr")
-            p.add_argument("--descr-short")
+            p.add_argument("--descr-short", help="消息集短说明，最多 10 字。translate-set 指定 --language 且不传 --number")
         elif command == "portal":
             p.add_argument("--portal", default="EMPLOYEE")
             p.add_argument("--type", choices=["folder", "cref", "link"], default="folder")
@@ -84,7 +90,9 @@ def add_parsers(sub):
             p.add_argument("--label")
             p.add_argument("--sequence", type=int)
             p.add_argument("--url")
-            p.add_argument("--public", choices=["on", "off"])
+            security = p.add_mutually_exclusive_group()
+            security.add_argument("--public", choices=["on", "off"], help="公共访问开关；off保留既有作者权限")
+            security.add_argument("--security", choices=["public", "author", "permissions"], help="明确选择公共、作者权限或仅许可权")
             p.add_argument("--attribute")
             p.add_argument("--values", help="仅一个字符串值的 JSON 数组；逻辑多值按属性语义用分号分隔")
             rights = p.add_mutually_exclusive_group()
@@ -119,13 +127,20 @@ def _document(api, spec):
 def _identity(api, args):
     kind = getattr(args, "kind", KINDS[args.cmd])
     keys = {"kind": kind, "name": args.name}
+    if args.cmd == "message-catalog" and args.language is not None and not args.language.strip():
+        _error(api, "显式 --language 不能为空。")
+    if _is_set_translation(args):
+        if (not args.language or not args.language.strip() or args.number is not None
+                or not args.name.isascii() or not args.name.isdecimal() or len(args.name) > 5
+                or not 1000 <= int(args.name) <= 32767 or args.name.startswith("0")):
+            _error(api, "集说明翻译需要自定义集号 1000–32767 和 --language，不能带 --number。")
     if args.cmd == "message-catalog" and args.language:
         keys["language"] = args.language
         if args.number is not None:
             keys["messageNumber"] = args.number
         if args.op == "create-set":
             _error(api, "--language requires an existing base message; create-set maintains base messages only.")
-        if args.op in ("create", "modify", "delete", "exists") and args.number is None:
+        if args.op in ("create", "delete", "exists") and args.number is None:
             _error(api, "Translation operations require an exact --number.")
     if kind == "version":
         if not args.version:
@@ -179,8 +194,10 @@ def _patch(api, args):
         for attr, field in (("parent", "PrntObjName"), ("label", "LabelName"), ("sequence", "SeqNum"), ("url", "URLLogical")):
             if getattr(args, attr) is not None:
                 props[field] = getattr(args, attr)
-        if args.public is not None:
-            props["IsPublic"] = int(args.public == "on")
+        # Folder Administration uses the four-digit PORTAL_SEQ_NUM even if SQL accepts more.
+        for row in [props, *colls.get("ChildFldr", []), *colls.get("ChildCref", [])]:
+            if "SeqNum" in row and (type(row["SeqNum"]) is not int or not 0 <= row["SeqNum"] <= 9999):
+                _error(api, "Portal SeqNum must be an integer from 0 to 9999.")
         if args.op == "create" and args.type in ("cref", "link"):
             props.setdefault("CrefUsageType", "LINK" if args.type == "link" else "TARG")
             if args.url:
@@ -260,6 +277,14 @@ def _project_values(keys, result, code=False):
     return TYPES[kind], values
 
 
+def _verified_code_state(result, before, after):
+    """The CI and menu REST writers put pre-write text alongside post-write versions."""
+    exists = after['programExists']
+    result.update(beforeProgramExists=before['programExists'], beforeCode=before.get('peoplecode') or '',
+                  exists=exists, programExists=exists, peoplecode=after.get('peoplecode') or '',
+                  afterCode=after.get('peoplecode') or '')
+
+
 def _register(api, project, typ, values, deleted=False):
     api._insert_project_item(project, typ, values, action=1 if deleted else 0, take_action=1)
 
@@ -292,7 +317,11 @@ def _output(api, args, result):
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:
         path = Path(args.output).resolve()
-        api._write_json_atomic(path, result)
+        if result.get("artifactKind") in ("structure", "managed-workflow", "code"):
+            from edit_snapshots import capture
+            capture(api, path, result, fixed=True)
+        else:
+            api._write_json_atomic(path, result)
     print(text)
     return result
 
@@ -309,9 +338,19 @@ def _write_wsdl(api, args, result):
             _error(api, "--endpoint requires an HTTP(S) URL without embedded credentials.")
         for node in doc.getElementsByTagNameNS("http://schemas.xmlsoap.org/wsdl/soap/", "address"):
             node.setAttribute("location", args.endpoint)
+    xsd_ns = "http://www.w3.org/2001/XMLSchema"
+    for schema in result.get("schemas", []):
+        # On 8.55 and 8.60 the IB namespace accessor can be empty for a valid XSD.
+        root = minidom.parseString(schema["xml"]).documentElement
+        if root.namespaceURI != xsd_ns or root.localName != "schema":
+            _error(api, "Message schema is not an XML Schema document.")
+        target = root.getAttribute("targetNamespace").strip()
+        declared = (schema.get("namespace") or "").strip()
+        if target and declared and target != declared and args.wsdl_file:
+            _error(api, "Message namespace disagrees with the XSD targetNamespace.")
+        schema["namespace"] = declared or target
     if args.wsdl_file:
         path = Path(args.wsdl_file).resolve()
-        path.parent.mkdir(parents=True, exist_ok=True)
         schemas = {}
         for schema in result.get("schemas", []):
             key = schema["namespace"]
@@ -319,12 +358,12 @@ def _write_wsdl(api, args, result):
                 _error(api, "Different message schemas share one namespace; export requires distinct namespaces.")
             schemas[key] = schema["xml"]
         exported = {}
+        path.parent.mkdir(parents=True, exist_ok=True)
         for index, (namespace, xml) in enumerate(schemas.items(), 1):
-            minidom.parseString(xml)
             filename = re.sub(r"[^A-Za-z0-9_.-]", "_", path.stem) + f".schema-{index}.xsd"
             (path.parent / filename).write_text(xml, encoding="utf-8")
             exported[namespace] = filename
-        for node in doc.getElementsByTagNameNS("http://www.w3.org/2001/XMLSchema", "import"):
+        for node in doc.getElementsByTagNameNS(xsd_ns, "import"):
             if node.getAttribute("namespace") in exported:
                 node.setAttribute("schemaLocation", exported[node.getAttribute("namespace")])
         result["schemaFiles"] = list(exported.values())
@@ -333,6 +372,81 @@ def _write_wsdl(api, args, result):
         path.write_text(result["wsdl"], encoding="utf-8")
     elif args.endpoint:
         result["wsdl"] = doc.toxml()
+
+
+SET_TRANSLATION_OPS = ("translate-set", "delete-set-translation")
+
+
+def _is_set_translation(args):
+    return args.cmd == "message-catalog" and (args.op in SET_TRANSLATION_OPS or
+        (args.op == "modify" and args.language is not None and args.number is None))
+
+
+def _set_text(api, data, language):
+    """Read an explicit language row, without mistaking fallback display text for a translation."""
+    _require_translation_snapshot(api, language, data)
+    rows = data.get("setTranslations")
+    if (type(data.get("setTranslationExists")) is not bool or not isinstance(rows, list)
+            or any(not isinstance(r, dict) or not all(isinstance(r.get(k), str)
+                   for k in ("language", "descr", "descrShort")) for r in rows)
+            or len({r["language"] for r in rows}) != len(rows)
+            or any(not isinstance(data.get(k), str) for k in ("descr", "descrShort"))):
+        _error(api, "服务端或快照缺少独立消息集译文，请核对 CatalogLanguageAdapter 并重新读取。")
+    target = next((r for r in rows if r["language"] == language), None)
+    if data["setTranslationExists"] != (target is not None) or any(
+            data.get(k) != (target[field] if target else None)
+            for k, field in (("translatedDescr", "descr"), ("translatedDescrShort", "descrShort"))):
+        _error(api, "消息集译文标志与语言行不一致。")
+    return {f: (target or data)[f] for f in ("descr", "descrShort")}
+
+
+def _set_translation_plan(api, args, patch, original, current):
+    for snap in (original, current):
+        _set_text(api, snap, args.language)
+        if (not snap.get("exists") or type(snap.get("version")) is not int
+                or snap.get("messageSet") != int(args.name) or not snap["messages"]):
+            _error(api, "需要已存在且可登记消息的自定义消息集。")
+    if original["setTranslations"] != current["setTranslations"]:
+        _error(api, "消息集语言行与原始快照不同，请重新核对。")
+    if args.op == "delete-set-translation":
+        if patch or not original["setTranslationExists"]:
+            _error(api, "撤回消息集译文要求该语言行已存在，不能附带修改内容。")
+        return {"child": "setTranslation"}
+    props = patch.get("properties", {})
+    if set(patch) != {"properties"} or not props or set(props) - {"descr", "descrShort"}:
+        _error(api, "消息集译文只允许 --descr 和 --descr-short，至少提供一项。")
+    for field, value in props.items():
+        size = 30 if field == "descr" else 10
+        if not isinstance(value, str) or not value.strip() or value != value.rstrip() or len(value) > size:
+            _error(api, f"{field} 须为 1 到 {size} 个字符且无尾随空白。")
+    return patch
+
+
+def _verify_set_translation(api, args, original, result, patch, actual):
+    lang = args.language
+    removing = args.op == "delete-set-translation"
+    dry = args.dry_run
+    target = _set_text(api, original, lang)
+    target.update(patch.get("properties", {}))
+    if (result.get("language") != lang or result.get("messageNumber") != 0
+            or result.get("messageSet") != int(args.name) or result.get("dryRun") is not dry
+            or result.get("deleteSetTranslation") is not removing
+            or result.get("beforeVersion") != original["version"]
+            or (actual["version"] == original["version"]) != dry
+            or (not removing and (result.get("targetDescr"), result.get("targetDescrShort"))
+                != (target["descr"], target["descrShort"]))):
+        _error(api, "集说明的目标、版本或预演结果不符，请核对实际保存状态。")
+    for data, unchanged in ((result.get("before"), True), (result.get("after"), dry), (actual, dry)):
+        if not isinstance(data, dict):
+            _error(api, "缺少消息集译文回读数据。")
+        _set_text(api, data, lang)
+        rows = [r for r in original["setTranslations"] if unchanged or r["language"] != lang]
+        if not unchanged and not removing:
+            rows.append(dict(target, language=lang))
+        if (any(original[k] != data.get(k) for k in
+                ("messageSet", "baseLanguage", "descr", "descrShort", "messages", "allTranslations"))
+                or sorted(rows, key=lambda r: r["language"]) != data["setTranslations"]):
+            _error(api, "集说明回读不符，或基准、其他语言、消息发生变化，请核对原始快照。")
 
 
 def _catalog_verify(api, args, result, patch, actual):
@@ -444,6 +558,13 @@ def execute(api, args):
 
 
 def _execute(api, args):
+    if getattr(args, "related_snapshot", None):
+        if args.cmd == "portal":
+            valid = args.op in ("create", "modify", "move", "delete")
+        else:
+            valid = (args.op in ("create", "modify") and args.kind == "operation") or args.op == "set-permission"
+        if not valid:
+            _error(api, "--related-snapshot 只用于有关联对象的单项写入，流程写入须使用原始计划。")
     if args.op == "list":
         if args.cmd == "service-op" and args.kind != "operation":
             _error(api, "service-op list 只列出操作；版本、Handler 和 Routing 请读取所属操作的 struct。")

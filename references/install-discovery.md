@@ -63,6 +63,8 @@ python scripts/install_helper.py apply
 
 ## 预置许可权和角色
 
+**单独检查有效登录时段。** 两份预置许可权列表在本地 8.55、8.60 均没有 `PSAUTHSIGNON` 行。只授予操作角色的账号可能取得 PSTOKEN，后续读操作仍报 `158,55`。先核对同一账号的 PIA 登录提示和所有有效角色。确实缺少时段时，由管理员按所需时段配置，不为解决登录问题增加写权限。可参考 [Oracle PeopleTools 8.55 安全管理，第 68 页](https://docs.oracle.com/cd/F40822_01/psft/pdf/pt855tsec-b112017.pdf#page=68)。
+
 工具自身的安装安全定义属于 ps-cli 交付范围；这不增加通用角色/许可权管理 API，其他日常管理仍归 ps-admin。
 
 | 角色 | 绑定许可权 | 范围 |
@@ -70,11 +72,17 @@ python scripts/install_helper.py apply
 | `C_PSCLI_READ` | `C_PSCLI_READ` | PSTOKEN_GET 和本工具 20 个读取操作，包括数据/SQL 读取；不含定义写入 |
 | `C_PSCLI_WRITE` | `C_PSCLI_WRITE` | 上述读取 + 16 个定义维护操作；不含 SQL 写执行 |
 
-常规安装只提醒：“请用户或管理员按需要自行分配 C_PSCLI_READ（只读）或 C_PSCLI_WRITE（读写）角色，完成后告诉 Agent 再验证。”安装助手不选择角色、不修改角色成员、不自行给当前用户名授权；实际权限由目标系统的授权决定。两个预置角色不包含用户、不含动态成员规则、不允许自助授权其他角色。不为通过健康检查扩大权限。已有其他角色的权限会累加；只读角色不会撤销已有写权限。两套预置列表还分别包含系统 `MESSAGE_CATALOG_CI` 的 Get/Cancel，以及 Get/Cancel/Create/Save/AddMessage/DeleteMessage 方法权限，配合各自的消息目录读写操作使用。
+**外部系统接入 MetaData 时，角色由接入方在目标系统维护。** 导入 `C_META_DATA_PKG` 后，先核对上表对应的许可权列表和角色。若 AD 的 `Copy From File` 未列出 `Roles` 或实际跳过了角色，按以下步骤处理。
+
+1. 确认所需许可权列表已经导入。若列表缺失，先核对导入结果。
+2. 由目标系统安全管理员手工创建缺失的静态角色，并关联上表中的同名许可权列表。已有同名角色先核对关联，保留已有定制和成员。
+3. 管理员按需将角色分配给接口账号，再用该账号验证所需操作。只读接入无需分配读写角色。
+
+安装助手不选择角色、不修改角色成员、不自行给当前用户名授权；实际权限由目标系统的授权决定。两个预置角色不包含用户、不含动态成员规则、不允许自助授权其他角色。不为通过健康检查扩大权限。已有其他角色的权限会累加；只读角色不会撤销已有写权限。两套预置列表还分别包含系统 `MESSAGE_CATALOG_CI` 的 Get/Cancel，以及 Get/Cancel/Create/Save/AddMessage/DeleteMessage 方法权限，配合各自的消息目录读写操作使用。
 
 当前维护工程 `C_META_DATA_PKG` 同时包含两套许可权（类型 53）和两套角色（类型 19），角色仅关联各自的工具许可权，描述为 PsCli读取/写入许可权、PsCli读取/写入角色。8.60 原生 XML/INI 及配套 DAT 全部按原始字节交付。目标导入后分别回读角色和许可权，不能只凭 Copy 成功判断角色已迁移。
 
-8.55 原生 AD 的 Copy From File 实测会跳过 XML 中的两套角色，尽管工程清单保留它们；此时使用同包 `assets/security/pscli-roles.dat` 与 `roles-import.dms` 完成原生补导。DAT 仅含两条 PSROLEDEFN 和两条 PSROLECLASS，不含用户成员；导入前备份并检查同名定义，已有同名定义更新须在授权范围内，模板使用 UPDATE_DUPS 更新导出的记录，不删除其他关联或用户。导入后核对描述、许可权关联及原有用户成员未变。两端基础语言不同时，Data Mover 自动把描述映射至基准表或相关语言表；应按用户显示语言核对有效描述，不能只查询 PSROLEDEFN.DESCR 判断导入失败，也不改写 DAT 的 BASE_LANGUAGE。角色已由原生 Copy 正确迁移时不重复补导。较旧稳定包仅配套 DAT，按其实际交付处理。语言映射机制见 [Oracle Data Mover IMPORT](https://docs.oracle.com/cd/E92519_02/pt856pbr3/eng/pt/tlcm/langref_UsingPeopleSoftDataMoverCommands-077ad8.html)。
+8.55 实测中，AD 的 Copy From File 跳过了工程中的两套角色。若接入方选择 Data Mover 补导且已授权，可使用同包 `assets/security/pscli-roles.dat` 与 `roles-import.dms`。角色已手工建好且关联正确时无需补导。DAT 仅含两条 PSROLEDEFN 和两条 PSROLECLASS，不含用户成员；导入前备份并检查同名定义，已有同名定义更新须在授权范围内，模板使用 UPDATE_DUPS 更新导出的记录，不删除其他关联或用户。导入后核对描述、许可权关联及原有用户成员未变。两端基础语言不同时，Data Mover 自动把描述映射至基准表或相关语言表；应按用户显示语言核对有效描述，不能只查询 PSROLEDEFN.DESCR 判断导入失败，也不改写 DAT 的 BASE_LANGUAGE。角色已由原生 Copy 正确迁移时不重复补导。较旧稳定包仅配套 DAT，按其实际交付处理。语言映射机制见 [Oracle Data Mover IMPORT](https://docs.oracle.com/cd/E92519_02/pt856pbr3/eng/pt/tlcm/langref_UsingPeopleSoftDataMoverCommands-077ad8.html)。
 
 已有部署权限时由 Agent 完成定义导入；缺少权限时提醒管理员处理，不绕过权限自举。定义导入不等于给用户名授权。Oracle 的 [旧版迁移说明](https://docs.oracle.com/cd/E92519_02/pt856pbr3/eng/pt/tlcm/task_UsingtheUpgradeWorkspace-0773e7.html) 也区分可复制到数据库与可复制到文件的定义类型；不把旧版客户端限制泛化为所有版本的 Project 均不能包含角色。
 

@@ -1,0 +1,368 @@
+{
+  "schemaVersion": 1,
+  "toolsRelease": "8.60.10",
+  "stableReference": "2.1.0",
+  "skillVersion": "2.1.0",
+  "skillState": "正式版",
+  "supportFiles": {
+    "assets/security/manifest.json": "c69899dcad7be07a7aadafcac43629c6e078345d834994183196f680a811a73c",
+    "assets/security/pscli-roles.dat": "5cbd3122c72ec13f3d2a1d3a2c353d5fc9a63bafcea06b6aee129af041f0c4a7",
+    "assets/security/roles-import.dms": "2a0fe4afc0f92335c4e6b7c934e9c77ec0205691a7e2339cac126211e0ddf6dd"
+  },
+  "baseline": {
+    "project": "C_META_DATA_PKG",
+    "files": {
+      "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+      "C_META_DATA_PKG.XML": "421266e1aee91baf2ef5adf787f12515909b41ce54203effe3baa69763321242"
+    },
+    "members": 323,
+    "compiledClasses": 89,
+    "date": "2026-12-27",
+    "evidence": "history/release-2.1.0/verification.json",
+    "programs": {
+      "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "e801e6d143e03af959f5f652afbe9060052319d810f3216870b8a95e0a62a23f",
+      "C_META_DATA_PKG:Utility:NativeAdapter": "59c17314ff31b4364f56ba8b38de27045993a03ba03aa6dcf789e650f69660ae",
+      "C_META_DATA_PKG:MetaData:Read:OperDefinitionList": "8416eb20a1d5b095bc1fd68158d2f675c71a7e04327ad950d6b71b5c21b8accf",
+      "C_META_DATA_PKG:MetaData:Write:OperPageDefn": "6781115f3192c20e4e9ecba983d9d47a94842e4d81ac4802d01c71a0d1e58bb3",
+      "C_META_DATA_PKG:Utility:OperationSecurityAdapter": "11c54ac29be794c544a9c4a0035e41aa1a0cd5371db9427a08629d94b8eabcad",
+      "C_META_DATA_PKG:MetaData:Write:OperFieldDefn": "9335ad6d45199608de89048eeeaec49e58ee92ef7d8a0040423aaadae9966be1",
+      "C_META_DATA_PKG:MetaData:Read:OperAppEngineDefn": "e060670d585f1931aded25467a0cda0f6fdea493bf90b5539f2f7881c05dc144",
+      "C_META_DATA_PKG:MetaData:Write:OperAppEngineDefn": "36e3824661bb41cbb7208825aa8aeeb1653ddc730c8637def0d8fdc26fb303ee",
+      "C_META_DATA_PKG:MetaData:Write:OperAppPackage": "43fc3d34cdd91c10bc54365ef954acd9ad3d86f86f7512408a500883dbf0ea15",
+      "C_META_DATA_PKG:MetaData:Write:OperSqlDefn": "e504f91a768a923a3024546ac761d426fe2a03d461878a9dae3baa4ea919d1bd",
+      "C_META_DATA_PKG:MetaData:Write:OperCIDefn": "03b69841427d7375d0f5f712747d78160f22d89bc961895259129c6b0643106f",
+      "C_META_DATA_PKG:Utility:CatalogLanguageAdapter": "779ffddb49da3b81f630e6fbb96e9507d50f49fd3f86c81a67a3723c161e4f39",
+      "C_META_DATA_PKG:Utility:MappingUtil": "61af4305f0be32142c9c2c832b6900dd32564edfbcd5f70a092b07436e68904f",
+      "C_META_DATA_PKG:MetaData:Read:OperPageDefn": "c1074009779d127c0a4ab0359132910f61dfd316d384c8997f664c7ca9ca849a",
+      "C_META_DATA_PKG:MetaData:Write:OperHtmlDefn": "49084e749727c249cc644df186195cde3bb889a84de856dc7c6c337ec57f97c1",
+      "C_META_DATA_PKG:MetaData:Write:OperProjectDefn": "da6c40c8c912b4a6bfc74e1a7c0b1044d4934ee8fa05230b48e5c40fb380bf42"
+    },
+    "revisions": {
+      "C_META_DATA_PKG:Utility:OperationSecurityAdapter": "11c54ac29be794c544a9c4a0035e41aa1a0cd5371db9427a08629d94b8eabcad",
+      "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "e801e6d143e03af959f5f652afbe9060052319d810f3216870b8a95e0a62a23f",
+      "C_META_DATA_PKG:MetaData:Write:OperFieldDefn": "9335ad6d45199608de89048eeeaec49e58ee92ef7d8a0040423aaadae9966be1",
+      "C_META_DATA_PKG:MetaData:Write:OperPageDefn": "6781115f3192c20e4e9ecba983d9d47a94842e4d81ac4802d01c71a0d1e58bb3",
+      "C_META_DATA_PKG:MetaData:Read:OperAppEngineDefn": "e060670d585f1931aded25467a0cda0f6fdea493bf90b5539f2f7881c05dc144",
+      "C_META_DATA_PKG:Utility:NativeAdapter": "59c17314ff31b4364f56ba8b38de27045993a03ba03aa6dcf789e650f69660ae",
+      "C_META_DATA_PKG:MetaData:Write:OperAppEngineDefn": "36e3824661bb41cbb7208825aa8aeeb1653ddc730c8637def0d8fdc26fb303ee",
+      "C_META_DATA_PKG:MetaData:Write:OperAppPackage": "43fc3d34cdd91c10bc54365ef954acd9ad3d86f86f7512408a500883dbf0ea15",
+      "C_META_DATA_PKG:MetaData:Write:OperSqlDefn": "e504f91a768a923a3024546ac761d426fe2a03d461878a9dae3baa4ea919d1bd",
+      "C_META_DATA_PKG:MetaData:Write:OperCIDefn": "03b69841427d7375d0f5f712747d78160f22d89bc961895259129c6b0643106f",
+      "C_META_DATA_PKG:Utility:CatalogLanguageAdapter": "779ffddb49da3b81f630e6fbb96e9507d50f49fd3f86c81a67a3723c161e4f39",
+      "C_META_DATA_PKG:Utility:MappingUtil": "61af4305f0be32142c9c2c832b6900dd32564edfbcd5f70a092b07436e68904f",
+      "C_META_DATA_PKG:MetaData:Read:OperPageDefn": "c1074009779d127c0a4ab0359132910f61dfd316d384c8997f664c7ca9ca849a",
+      "C_META_DATA_PKG:MetaData:Write:OperHtmlDefn": "49084e749727c249cc644df186195cde3bb889a84de856dc7c6c337ec57f97c1",
+      "C_META_DATA_PKG:MetaData:Write:OperProjectDefn": "da6c40c8c912b4a6bfc74e1a7c0b1044d4934ee8fa05230b48e5c40fb380bf42",
+      "C_META_DATA_PKG:MetaData:Read:OperDefinitionList": "8416eb20a1d5b095bc1fd68158d2f675c71a7e04327ad950d6b71b5c21b8accf"
+    },
+    "revisionEvidence": [
+      "history/cli-fixes-20261220/permission.json",
+      "metadata/Record/local-comparison-20261221/860-program.json",
+      "history/ps-admin-local-20261222/860-security.json",
+      "history/ad-language-index-20261222/860-verification.json",
+      "history/local-definition-qa-20261222/860-ae-verification.json",
+      "history/local-definition-qa-20261222/860-portal-verification.json",
+      "history/xlat-ad-20261223/860-write.json",
+      "history/header-language-20261223/860-OperAppEngineDefn-write.json",
+      "history/header-language-20261223/860-OperAppPackage-write.json",
+      "history/child-language-20261223/860-OperPageDefn-write.json",
+      "history/child-language-20261223/860-OperSqlDefn-write.json",
+      "history/child-language-20261223/860-OperSqlDefn-write2.json",
+      "history/child-language-20261223/860-OperCIDefn-write.json",
+      "history/child-language-20261223/860-OperAppEngineDefn-write.json",
+      "history/message-set-language-20261223/860-CatalogLanguageAdapter-write.json",
+      "history/definition-language-edges-20261223/860-MappingUtil-write.json",
+      "history/definition-language-edges-20261223/860-Read-write.json",
+      "history/definition-language-edges-20261223/860-Write-write.json",
+      "history/definition-language-edges-20261223/860-OperFieldDefn-write.json",
+      "history/definition-language-edges-20261223/860-FieldGuard-write.json",
+      "history/grid-fluid-language-20261223/860-MappingUtil-write.json",
+      "history/grid-fluid-language-20261223/860-Read-write.json",
+      "history/grid-fluid-language-20261223/860-Write-write.json",
+      "history/grid-fluid-language-20261223/860-MappingUtil2-write.json",
+      "history/page-group-labels-20261224/860-write.json",
+      "history/svg-language-20261224/860-write.json",
+      "history/pia-language-20261224/860-write.json",
+      "history/project-delete-20261224/860-write.json",
+      "history/operation-parity-20261224/engine/860-write.json",
+      "history/operation-parity-20261224/screens/860-write.json",
+      "history/operation-parity-20261224/catalog/list/860-write.json",
+      "history/operation-parity-20261224/integration/list/860-write.json",
+      "history/operation-parity-20261224/ddl/860-write.json",
+      "metadata/Record/view-build-20261227/write.json"
+    ],
+    "capabilities": {
+      "record": {
+        "alterValues": true,
+        "optTrigDefault": true,
+        "optionalFieldProperty": true,
+        "optionalFields": true,
+        "alterRecoveryVersion": 1
+      },
+      "page": {
+        "controlPropertyVersion": 7
+      },
+      "portal": {
+        "crefGroupletDefaults": true,
+        "crefVisibility": true
+      }
+    },
+    "features": [
+      "15 个非应用包定义写入口使用数据库数字 VERSION",
+      "读写分离，38 个服务操作",
+      "Record 和门户创建默认值、可选属性、CREF 可见性",
+      "菜单属性校验、分组查询服务端能力及 Page 控件版本 7",
+      "Record Alter 批量列校验和故障恢复",
+      "首次创建主索引时保留键值",
+      "撤销 Service Operation 授权时移除原生映射",
+      "CommonUtil 已移除未使用的类型测试方法",
+      "PSTOKEN 登录语言切换和响应核对",
+      "PeopleTools 8.55.03 JSON 兼容与显式空值处理",
+      "Record 描述和备注按登录语言分别维护",
+      "服务操作授权按原生映射行和访问值核对，修复完全访问预演误报",
+      "Field 长短标签、Page 描述和备注按登录语言修改",
+      "带 Key 建表可传索引数组，用户索引使用类型 4 并校验备注",
+      "AE 结构读取按会话语言返回程序头描述与备注",
+      "门户目录和内容引用校验四位排序号，按对象类型保存导航隐藏属性",
+      "按字段、值、生效日和非基准语言单独维护 XLAT 长名和短名",
+      "按登录语言修改已有 AE 程序头和应用根包的描述与备注，保留未传列及子定义版本",
+      "Page 固定标签按登录语言和控件 ID 保存",
+      "独立 SQL 与 CI 属性局部翻译保留未译项的回退，SQL 允许清空说明",
+      "AE 新建后登记程序和实际 Section 工程键",
+      "按消息集号和语言独立维护、撤回长短说明译文，保留基准和消息译文",
+      "Classic Edit 与下拉列表按登录语言解析继承的字段标签，Page Activate 保存返回类型 44 工程键",
+      "修改字段标签同步刷新引用 Record 及 Page 的版本，删除前检查页面各语言的 Label ID",
+      "Classic 与 Fluid 的固定网格及分组框标题按登录语言修改，消息标题按完整消息键查询和搜索",
+      "Page 结构显示 Fluid 标志，保留仅绑定记录的分组框与 Fluid 编辑框负坐标",
+      "Classic 和 Fluid 分组框按登录语言、默认或指定的字段标签解析长短名，查询和搜索使用相同显示值",
+      "SVG 克隆保留语言头和各语言图像分段，基准与译文分别校验",
+      "页面长编辑框、PeopleCode 和工具栏操作的按钮与链接按字段标签解析多语言文字，结构和搜索与 PIA 对照",
+      "Project 可按原始数字版本和完整成员快照删除，预演只读，保留成员定义",
+      "AE 空节按 Fill 的实际行数返回空步骤数组，避免把缓冲行当成步骤",
+      "Portal 与原生权限页一致，禁止直接编辑链接和本地 UPGE、USCR、WRKL 的权限集合",
+      "八类定义列表按登录语言读取说明，翻译行不存在时回退基准，保留前缀和分页",
+      "定义 list 的基准语言不匹配空格语言行，避免旧说明覆盖主表",
+      "Oracle 建表与改表按 AD 生成普通索引，定义保留 ASCDESC 排序标记",
+      "Oracle 视图按 AD 选择 SQLTYPE=2 语句，支持重建和物理列序校验"
+    ],
+    "supersedes": [
+      "C_META_CAP_20261216"
+    ],
+    "runtimeDependencies": {
+      "C_COMMONS_PKG:CommonUtil": "dc76860f856cf830a25a8b63f13ae9e33b3e2eb2b2bcb50d9d76871bee0fdecb",
+      "C_COMMONS_PKG:HttpServer:ServerUtil": "0bcdc4f114c7583fb048614049a87e2c73a4d294a665e63f32f20b69bb30093e",
+      "C_COMMONS_PKG:Login:Login": "20387e3b733791342ce9dc66ac0d159359a8b574b850c7dd41fc6ad338037930",
+      "C_JSON_API:Core:JSONFactory": "9b35867d13bf9a448308923e4a09f68097e0e930cbded8102eed530dfe43d175",
+      "C_JSON_API:CustomApi:JSONNode": "d3460a4a7db1cad5f26260e371e1a714e453ff29cdacce731d9942b4b0d4423f",
+      "C_JSON_API:CustomApi:JSONStorage": "2b649f1f6340ed481ddffc19530290317dfaa28afef4028200b746857ee2c83c",
+      "C_JSON_API:NativeApi:JSONArray": "4e63e2a8505f162c1c390e6d24544153bac52d7e12685e7d2b4861d6fa60ae27",
+      "C_JSON_API:NativeApi:JSONObject": "a109c9047500f219ad11bc2f1015290a64948819aaf5e6f59156304db1c8eb60"
+    },
+    "zipSha256": "3713be5e6798d25e77b6ff784324a2ce0472bcad925600124a518a02401f5a9b"
+  },
+  "patchBaseline": {
+    "project": "C_META_DATA_PKG",
+    "files": {
+      "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+      "C_META_DATA_PKG.XML": "e1e322a68480946d653c242edcdef77aee2c05c89aa83c151fba8bd4482a7df0"
+    },
+    "members": 332,
+    "compiledClasses": 91,
+    "date": "2026-11-30",
+    "evidence": "history/native-definition-version-all-20261130/verification.json",
+    "programs": {
+      "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "975415e49dc0a7935409e6081462b42c73099850c9c0cb7dd31530807661492a",
+      "C_META_DATA_PKG:Utility:NativeAdapter": "a226596f348b6e99df50e5d0162b7ff36b29dfa5e2b29528eb30b9bde279d7b9",
+      "C_META_DATA_PKG:MetaData:Read:OperDefinitionList": "e86ae099e1be70b4e0e7ff67f059192b0fa8634b2407ca0c58a28dc601fa97db",
+      "C_META_DATA_PKG:MetaData:Write:OperPageDefn": "9b5bd7b4ecc4004207fb3a23f2705129edf767723e5c0332b93a611954c4c0b1",
+      "C_META_DATA_PKG:Utility:OperationSecurityAdapter": "d41b28f423f3795ad662e75f0197a670fe05d7f12bc5f26c5a9f77b196ab603a",
+      "C_META_DATA_PKG:MetaData:Write:OperFieldDefn": "ade3c7d1f1a612105255b6ff272f0aae0bcfea895d2d9c4ffd9fd6469bb47ae1",
+      "C_META_DATA_PKG:MetaData:Read:OperAppEngineDefn": "d843982a28db396e0256df40ed14c9a96fa554dbe4eaca996512c845929a9fc8",
+      "C_META_DATA_PKG:MetaData:Write:OperAppEngineDefn": "00722c74a74e550ce1745b8082421ff5d79886d3a9ee7f824b4f5fe4b5234df8",
+      "C_META_DATA_PKG:MetaData:Write:OperAppPackage": "6719adc75a11f640d81f5182f9b74f05ce8f03ce98710e71b6aefff0c036c24c",
+      "C_META_DATA_PKG:MetaData:Write:OperSqlDefn": "0e3f58563c2ff19fc52a5673e557fcacb96d129970890e7aca6936d5a87534c1",
+      "C_META_DATA_PKG:MetaData:Write:OperCIDefn": "0932ead340cad46edae7a8218f0ae92c42cc3ef1a3b806862c6d2b5cf92e69e6",
+      "C_META_DATA_PKG:Utility:CatalogLanguageAdapter": "fa23bbe4ee36e1bece3a9e32520321e265ca96633a0fbd196291fdcd4e812f7d",
+      "C_META_DATA_PKG:Utility:MappingUtil": "e76e119bd78d54fbadb02ae8e90980ee25adc9b33c729968118477b8bf40d7ec",
+      "C_META_DATA_PKG:MetaData:Read:OperPageDefn": "c95675c496184ed7f8972735d9d5c1b769d946456b8f5d12d2ae0b754071a51d",
+      "C_META_DATA_PKG:MetaData:Write:OperHtmlDefn": "5f7ef04f0a0512c5d47a158a722ffbbeab056aa082d7847d8d47f84fefca8e65",
+      "C_META_DATA_PKG:MetaData:Write:OperProjectDefn": "01556fc5ed37bb301d0f636b2f6d24d3ac3f2f746ecc6cc39c90f1a907484cba"
+    },
+    "features": [
+      "15 个非应用包定义写入口使用数据库数字 VERSION",
+      "读写分离，38 个服务操作"
+    ],
+    "id": "C_META_DATA_PKG@2026-11-30",
+    "distribution": "archive"
+  },
+  "patches": [
+    {
+      "project": "C_META_FIX_20261202",
+      "files": {
+        "C_META_FIX_20261202.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+        "C_META_FIX_20261202.XML": "7fc42bbad00e956d5be6c7ca0b5a19d1bcff8927096c469ab36845cdd3654f78"
+      },
+      "members": 2,
+      "compiledClasses": 2,
+      "date": "2026-12-02",
+      "distribution": "archive",
+      "requires": "C_META_DATA_PKG@2026-11-30",
+      "supersedes": [],
+      "evidence": "history/metadata-fixes-20261202/patch/verification.json",
+      "features": [
+        "Record Alter 默认值及显式回填",
+        "拒绝菜单项 DisplayOnly 写入"
+      ],
+      "programs": {
+        "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "5dbecf6e55db2c2ca2585cc8e66035656cb68fa0605b5c107a248d5e139fa041",
+        "C_META_DATA_PKG:Utility:NativeAdapter": "d1a58246d0c83582166d31798ae1966fc0a3307d42588c85bbd660cb1b69d86b"
+      },
+      "snapshot": {
+        "project": "C_META_DATA_PKG",
+        "files": {
+          "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+          "C_META_DATA_PKG.XML": "3999e3db63b584a179cf5702a2b6f206091484841200c007aa4224c1e477e963"
+        },
+        "members": 331,
+        "compiledClasses": 90
+      },
+      "zipSha256": "76b5ebe1161ce52d24586b8e4f26463ddb439f937354b31bdc8fb1aaa9eac1aa"
+    },
+    {
+      "project": "C_META_FIX_20261216",
+      "files": {
+        "C_META_FIX_20261216.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+        "C_META_FIX_20261216.XML": "1c8c89f6da70fca1b8e09e91e61e34b3f3ed8ea0064591535f628a607a6b5168"
+      },
+      "members": 2,
+      "compiledClasses": 2,
+      "date": "2026-12-16",
+      "distribution": "archive",
+      "requires": "C_META_DATA_PKG@2026-11-30",
+      "supersedes": [
+        "C_META_FIX_20261202"
+      ],
+      "evidence": "history/create-defaults-20261216/verification.json",
+      "features": [
+        "Record 优化触发器默认值",
+        "CREF 磁贴创建默认值"
+      ],
+      "programs": {
+        "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "c53de2a1082b0fb8fd70d0edb75dfa35eb45f11fdb6330c02157b57be26c2ef9",
+        "C_META_DATA_PKG:Utility:NativeAdapter": "1ac9b8d84d9fcf7b90e3e6a3003b8a2ce80dcfedce822c307cf45a0072ad68a1"
+      },
+      "snapshot": {
+        "project": "C_META_DATA_PKG",
+        "files": {
+          "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+          "C_META_DATA_PKG.XML": "86fd39f03b7fb741102161aaa0cf1e55366e5a516cc24c88def509d548a291d0"
+        },
+        "members": 331,
+        "compiledClasses": 90
+      }
+    },
+    {
+      "project": "C_META_FIX_20261216B",
+      "files": {
+        "C_META_FIX_20261216B.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+        "C_META_FIX_20261216B.XML": "c49091fd69ae864ace60bf502a636ef4dd63f7cbf3c4eebea58c69ec11056018"
+      },
+      "members": 2,
+      "compiledClasses": 2,
+      "date": "2026-12-16",
+      "distribution": "archive",
+      "requires": "C_META_DATA_PKG@2026-11-30",
+      "supersedes": [
+        "C_META_FIX_20261216"
+      ],
+      "evidence": "history/record-cref-contract-20261216/verification.json",
+      "features": [
+        "Record 创建可省略 fieldProperty，修改可省略 fields",
+        "CREF IsVisible=false 持久化"
+      ],
+      "programs": {
+        "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "172e41c05cc7a529845b8c3ef5764a4bb53f0f6d7283e8539d1711a0dd9849d2",
+        "C_META_DATA_PKG:Utility:NativeAdapter": "b0ff9e1281b07650199e32e6e3d946dbb50161f7dfe34ffa8f987931f1d1b9d6"
+      },
+      "snapshot": {
+        "project": "C_META_DATA_PKG",
+        "files": {
+          "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+          "C_META_DATA_PKG.XML": "0c979f542a984901862d669e1806cafd29c97c403e33a99a5801e66c04ae2551"
+        },
+        "members": 331,
+        "compiledClasses": 90
+      }
+    },
+    {
+      "project": "C_META_CAP_20261216",
+      "files": {
+        "C_META_CAP_20261216.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+        "C_META_CAP_20261216.XML": "41dec614f0e508e434b202c7ffb932ff6773f91e1239b1adc20f69751c314819"
+      },
+      "members": 4,
+      "compiledClasses": 4,
+      "date": "2026-12-16",
+      "distribution": "archive",
+      "requires": "C_META_DATA_PKG@2026-11-30",
+      "supersedes": [
+        "C_META_FIX_20261216B"
+      ],
+      "evidence": "history/server-capabilities-20261216/verification.json",
+      "features": [
+        "分组查询服务端能力",
+        "Page 控件属性版本 7"
+      ],
+      "programs": {
+        "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "ecca05b07ec4f0465581eedcd744db443fab02dc12a5afb585cef4b796458219",
+        "C_META_DATA_PKG:Utility:NativeAdapter": "b7cbb8652e27eef35bc0d0f1d5b4c1cfc28fd91d6130bb7d15d3b1e982dff6ac",
+        "C_META_DATA_PKG:MetaData:Read:OperDefinitionList": "5afa9f425eb67d250524e4c12fdd5337a263e85dd711087064e053b6737a04a0",
+        "C_META_DATA_PKG:MetaData:Write:OperPageDefn": "e4e20cdb05f1209c3d6bcc1f7496bdbe755bef9521dfc85a437e399f807c6b22"
+      },
+      "snapshot": {
+        "project": "C_META_DATA_PKG",
+        "files": {
+          "C_META_DATA_PKG.ini": "09df4684f2c620a930bffd5b0f0b8df74d9908021c8d4e664e48be7278b42a68",
+          "C_META_DATA_PKG.XML": "7a57217dae03b640f69dc4e2217a2cd30bbf0a8ed1fea00d1682cc19c5a1d696"
+        },
+        "members": 331,
+        "compiledClasses": 90
+      },
+      "capabilities": {
+        "record": {
+          "alterValues": true,
+          "optTrigDefault": true,
+          "optionalFieldProperty": true,
+          "optionalFields": true
+        },
+        "page": {
+          "controlPropertyVersion": 7
+        },
+        "portal": {
+          "crefGroupletDefaults": true,
+          "crefVisibility": true
+        }
+      }
+    }
+  ],
+  "integrated": {
+    "id": "record.alterRecoveryVersion=1",
+    "date": "2026-12-16",
+    "requires": "C_META_CAP_20261216",
+    "distribution": "included",
+    "programs": {
+      "C_META_DATA_PKG:MetaData:Write:OperRecordDefn": "1427b3cb5d0bc24b1130cf9d901c1f9c6df123437b03607faccff9683923f944"
+    },
+    "features": [
+      "Record Alter 批量列校验和故障恢复",
+      "首次创建主索引时保留键值"
+    ],
+    "capabilities": {
+      "record": {
+        "alterRecoveryVersion": 1
+      }
+    },
+    "evidence": "metadata/Record/alter-regression-20261216/acceptance.json"
+  },
+  "online": null
+}

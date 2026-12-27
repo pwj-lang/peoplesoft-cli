@@ -4,16 +4,21 @@ import json
 import re
 import time
 from pathlib import Path
-from definition_operations import _context, _path, _save
+import edit_snapshots as snapshots
+from definition_operations import _context, _path, _save, native_version
 
 ENDPOINTS = {'sql': 'AI_OPER_SQL_DEFN.v1/', 'project': 'AI_OPER_PROJECT_DEFN.v1/'}
 PREFIXES = {'sql': 'sql1:', 'project': 'prj1:'}
 
 
 def require(api, kind, data):
-    if (data.get(kind + 'VersionControl') != 1 or not isinstance(data.get('version'), str)
-            or not data['version'].startswith(PREFIXES[kind])):
-        raise api.PSAPIError(f'服务端缺少 {kind} 原始版本保护；部署配套处理类后重新读取。')
+    protocol = data.get(kind + 'VersionControl')
+    version = data.get('version')
+    if type(protocol) is int and protocol == 1 and isinstance(version, str) and version.startswith(PREFIXES[kind]):
+        return version
+    if type(protocol) is int and protocol == 2:
+        return native_version(api, data)
+    raise api.PSAPIError(f'{kind} 的版本或存在状态无效，请核对读写端部署与原始快照。')
 
 
 def read(api, kind, name):
@@ -36,7 +41,9 @@ def _snapshot(api, args, kind, name):
     if not path.is_file():
         raise api.PSAPIError(f'缺少 {kind} 原始快照：先读取 sql view / project struct，或使用 --snapshot。')
     try:
-        result = json.loads(path.read_text('utf-8-sig'))
+        result = snapshots.read(api, path, text_file)
+        if kind == 'sql' and getattr(args, 'sqltext_file', None) and getattr(args, 'comment_file', None):
+            snapshots.read(api, path, args.comment_file)
     except (OSError, ValueError) as exc:
         raise api.PSAPIError(f'无法读取原始快照：{path}') from exc
     if not isinstance(result, dict) or any(result.get(k) != v for k, v in _context(api, kind, name).items()):
@@ -75,7 +82,7 @@ def _text_files(api, name, data, prefix=''):
     return files
 
 
-def conflict(api, kind, name, error):
+def conflict(api, kind, name, error, original=None, payload=None):
     paths = []
     prefix = f'conflict_{time.time_ns()}_'
     try:
@@ -83,18 +90,33 @@ def conflict(api, kind, name, error):
         paths.append(str(_save(api, kind, name, latest, api._artifact_dir() / f'{prefix}{kind}_{name}.structure.json')))
         if kind == 'sql' and latest.get('exists'):
             paths.extend(f['cachePath'] for f in _text_files(api, name, latest, prefix))
+            if original and payload and payload.get('operationType') == 'modify':
+                from edit_merge import compare_text
+                def statement(data):
+                    matches = [s for s in data['statements'] if s['market'] == payload['market']
+                               and _db(api, s['dbType']) == _db(api, payload['dbType'])
+                               and str(s['effdt'])[:10] == payload['effdt']]
+                    return matches[0] if len(matches) == 1 else None
+                base, current = statement(original), statement(latest)
+                if base is not None and current is not None:
+                    for key in ('sqlText', 'comment', 'descr'):
+                        if key in payload:
+                            value = payload[key] if key == 'descr' else json.loads('"' + payload[key] + '"')
+                            paths.append(key + ' ' + compare_text(api, base.get(key), value, current.get(key)))
     except Exception as exc:
         paths.append('最新状态读取失败：' + str(exc))
     raise api.PSAPIError(str(error), code=409, hint='版本冲突；原稿与原快照保留，未自动重试。\n' + '\n'.join(paths)) from error
 
 
 def write(api, kind, name, payload, original):
-    require(api, kind, original)
+    expected = require(api, kind, original)
+    if expected is None and payload['operationType'] not in ('createProject', 'create'):
+        raise api.PSAPIError(f'原始快照中 {kind} 不存在，此操作需要已存在的定义。')
     try:
-        result = api._api_call(ENDPOINTS[kind], dict(payload, expectedVersion=original['version']))
+        result = api._api_call(ENDPOINTS[kind], dict(payload, expectedVersion=expected))
     except api.PSAPIError as exc:
         if exc.code == 409:
-            conflict(api, kind, name, exc)
+            conflict(api, kind, name, exc, original, payload)
         raise
     require(api, kind, result)
     return result
@@ -102,14 +124,18 @@ def write(api, kind, name, payload, original):
 
 def _after(api, kind, name, result):
     actual = read(api, kind, name)
-    if actual['version'] != result['version']:
+    if (actual[kind + 'VersionControl'] != result[kind + 'VersionControl']
+            or require(api, kind, actual) != require(api, kind, result)):
         conflict(api, kind, name, api.PSAPIError('保存后定义再次变化，请核对当前状态。', code=409))
     return actual
 
 
 def _output(api, args, result):
     if getattr(args, 'output', None):
-        api._write_json_atomic(Path(args.output).resolve(), result)
+        if args.op in ('view', 'struct'):
+            snapshots.capture(api, Path(args.output), result, fixed=True)
+        else:
+            api._write_json_atomic(Path(args.output).resolve(), result)
     if args.op in ('view', 'struct') and not getattr(args, 'json', False):
         if args.cmd == 'sql':
             print(f"sqlId: {result.get('sqlId')}\nsqlType: {result.get('sqlType')}\nexists: {result['exists']}")
@@ -130,7 +156,9 @@ def _output(api, args, result):
             for item in items:
                 keys = '  '.join(f"id{i}={item.get(f'objectId{i}')} value{i}={item.get(f'objectValue{i}')}" for i in range(1,5))
                 print(f"  objectType={item['objectType']}  {keys}  {api._format_project_flags(item)}")
-        print(f"Version: {result['version']}\nSnapshot: {result['snapshotPath']}")
+        if 'version' in result:
+            print(f"Version: {result['version']}")
+        print(f"Snapshot: {result['snapshotPath']}")
         return result
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return result
@@ -173,7 +201,8 @@ def handle_sql(api, args):
         patch = {}
         for field, file in (('sqlText', args.sqltext_file), ('comment', args.comment_file)):
             if file:
-                patch[field] = Path(file).read_text('utf-8-sig')
+                with Path(file).open(encoding='utf-8-sig', newline='' if field == 'sqlText' else None) as stream:
+                    patch[field] = stream.read()
                 payload[field] = api.json_escape(patch[field])
         if args.descr is not None:
             patch['descr'] = payload['descr'] = args.descr
@@ -191,10 +220,54 @@ def handle_sql(api, args):
         for key, stmt in wanted.items():
             for field in ('sqlText','descr','comment'):
                 if field in stmt:
-                    value = re.sub(r'\s+', ' ', stmt[field]) if field == 'sqlText' else stmt[field]
+                    value = stmt[field]
+                    if field == 'sqlText' and not actual.get('preservesSqlText'):
+                        value = re.sub(r'\s+', ' ', value)
                     if found[key].get(field) != value:
                         raise api.PSAPIError(f'SQL 保存后 Statement {key} 的 {field} 不符；请核对当前状态，勿盲目重试。')
         result['verified'] = True
+    return _output(api, args, result)
+
+
+def _delete_project(api, args, name, original):
+    """Delete only the named container. Never apply the members' migration flags."""
+    incompatible = ('object_type', 'value1', 'value2', 'value3', 'value4', 'id1', 'id2', 'id3', 'id4',
+                    'upgrade_action', 'take_action', 'copy_done', 'descr', 'comment')
+    if any(getattr(args, key, None) is not None for key in incompatible):
+        raise api.PSAPIError('project delete 仅删除工程本身，移除成员请用 delete-item。')
+    if (name != name.strip() or original.get('projectName') != name
+            or original.get('projectVersionControl') != 2 or original.get('exists') is not True
+            or original.get('header', {}).get('PROJECTNAME') != name):
+        raise api.PSAPIError('需要同名现存工程的原始数字版本快照。')
+    items = original['items']
+    numeric = ('objectType', 'objectId1', 'objectId2', 'objectId3', 'objectId4',
+               'upgradeAction', 'takeAction', 'copyDone', 'nodeType', 'sourceStatus', 'targetStatus')
+    values = ('objectValue1', 'objectValue2', 'objectValue3', 'objectValue4')
+    if any(any(type(row.get(k)) is not int for k in numeric)
+           or any(not isinstance(row.get(k), str) for k in values) for row in items):
+        raise api.PSAPIError('Project 快照不含完整成员键和比较标记。')
+    payload = dict(operationType='deleteProject', projectName=name,
+                   expectedItems=items, dryRun=args.dry_run)
+    result = write(api, 'project', name, payload, original)
+    if (result.get('projectName') != name or result.get('deleted') is not (not args.dry_run)
+            or result.get('dryRun') is not args.dry_run or result.get('exists') is not args.dry_run
+            or result.get('versionExists') is not args.dry_run
+            or type(result.get('beforeVersion')) is not int or result['beforeVersion'] != original['version']
+            or type(result.get('memberCount')) is not int or result['memberCount'] != len(items)
+            or type(result.get('translationCount')) is not int or result['translationCount'] < 0):
+        raise api.PSAPIError('Project 删除响应不完整或状态不符，请先核对实际状态，勿重复提交。')
+    actual = _after(api, 'project', name, result)
+    if actual.get('projectName') != name or actual.get('versionExists') is not args.dry_run:
+        raise api.PSAPIError('Project 删除后的独立回读对象或版本状态不符。')
+    if args.dry_run:
+        if (actual.get('version') != original['version'] or actual.get('items') != items
+                or actual.get('exists') is not True):
+            raise api.PSAPIError('Project 预演后工程版本或成员发生变化。')
+    elif actual.get('exists') is not False or actual.get('items') != [] or 'header' in actual:
+        raise api.PSAPIError('Project 删除后仍有工程头、成员或回读不完整。')
+    result['verified'] = True
+    if not args.dry_run and api._active_project() == name:
+        api._set_active_project('', only_if=name)
     return _output(api, args, result)
 
 
@@ -219,6 +292,8 @@ def handle_project(api, args):
     payload = dict(projectName=name, dryRun=args.dry_run)
     if args.ad_defaults and args.op != 'modify':
         raise api.PSAPIError('--ad-defaults 仅适用于 project modify。')
+    if args.op == 'delete':
+        return _delete_project(api, args, name, original)
     if args.op in ('create', 'modify'):
         payload['operationType'] = 'createProject' if args.op == 'create' else 'modifyProject'
         if args.descr is not None: payload['descr'] = args.descr

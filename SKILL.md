@@ -1,66 +1,82 @@
 ---
 name: ps-cli
-description: "用 CLI 查询、创建和修改 PeopleSoft 定义；用于 PeopleCode、Application Designer 开发与排障"
-license: "原创内容采用 MIT；适用范围见 LICENSE 和 NOTICE.md"
+description: "查询、比较和维护 PeopleSoft 元数据。适用于 Application Designer 定义、PeopleCode、Integration Broker 服务、Project 迁移、部署核验及保存冲突排查。"
+license: "原创内容采用 MITNC-1.1（MIT + No Capture）。适用范围见 LICENSE 和 NOTICE.md"
 metadata:
-  version: 2.0.3
+  version: 2.1.0
   tags: [ps, peoplesoft, peoplecode, app-designer]
 ---
 
-# PeopleSoft CLI
+# PeopleSoft 元数据维护
 
-通过 Integration Broker REST API 查询和维护 PeopleSoft 定义、PeopleCode、工程及服务配置；支持业务数据/SQL 查询，SQL DML 单独授权。当前正式版为 **2.0.3**，遗留问题后续通过小版本修复。除 Skill / CLI 外，主要交付物是 MetaData API；Agent 或开发者须先自行把完整工程部署到目标 PeopleSoft 并配置认证、路由与权限，才能使用。API 也可由其他客户端独立调用。
+通过 Integration Broker REST API 读取和维护 PeopleSoft 定义。先读[开发规范](references/development-standards.md)，再按任务查阅下方参考。命令从本目录执行，文件使用 UTF-8。参数以对应子命令的 `--help` 为准。
 
-用户要求安装本 Skill、导入新环境或部署服务端时，先按 [INSTALL.md](INSTALL.md) 执行：根目录 [install.example.json](install.example.json) 提供多环境模板，Agent 复制为本机 `install.local.json` 并给实际链接；用户只填需要的环境登录地址、用户名/密码，active_environment 可选择当前环境。完全空白的环境自动跳过，其余全部校验后一次合并，保留未列出的已有环境；任一已填写环境有误则全部不写入。重复安装保留填写内容与未变化的配置，安装助手 run 逐环境验收不切换用户当前环境；中断后核实状态继续。节点默认固定使用 `PSFT_HR`，不询问、不自动发现、不等待确认；已有自定义节点保留，高级覆盖仅按用户明确要求使用。Agent 发现 AD/目标版本、处理下载/依赖和部署，不要求用户查询版本、理解命令或逐项配置服务权限。填写副本不提交、不打包、不跨安装同步，不因讨论安装体验而创建示例环境。工具自身预置许可权/角色随安装交付；导入后仅提醒用户或管理员自行分配只读/读写角色，Agent 不自行授权、不根据填写文件选择角色，详见 [发现与填写](references/install-discovery.md)。首次部署从同一稳定版原生 AD 工程开始，不能依赖尚未安装的 API 自举；明确的本地安装请求仅安装本地。
+## 确认环境与范围
 
-实际开发或审查前读取 [开发规范](references/development-standards.md)，再按下表读取相关对象文档。部署、依赖和工具维护先读 [架构与交付边界](references/architecture.md)。
+首次部署按[安装与验收](INSTALL.md)操作。使用同一交付目录的 CLI 和原生工程，先核对文件与权限清单，再用 Application Designer 导入。仅安装本地工具时无需连接或修改服务器。
 
-ps-cli 负责以 Application Designer 为主的开发定义，包含 Field XLAT、Record、Page、Component、PeopleCode 和 AE 程序。角色/许可权、用户授权、Process Definition、进程组及 Scheduler 的日常管理留给后续独立 ps-admin skill；工具自身的安装许可权及配套角色属于本工具交付范围，用户只分配对应角色。Project 迁移能力和 API 自身的授权校验继续保留。
-
-## 确认环境和工作工程
-
-以下命令在本 skill 目录执行；从其他目录调用时使用脚本绝对路径。
-
-```powershell
-python scripts/peoplesoft_api.py env list
-python scripts/peoplesoft_api.py env current
-python scripts/peoplesoft_api.py project current
-python scripts/peoplesoft_api.py preflight --refresh
+```sh
+python -B scripts/peoplesoft_api.py deployment --offline
+python -B scripts/verify_install_security.py
 ```
 
-沿用用户指定的环境和已确认的 Project；`active_project` 只是上次选择，没有明确归属的写任务再确认。只读不登记工程。配置默认在 `%USERPROFILE%\.peoplesoft\config.json`，支持 `PEOPLESOFT_CONFIG`；节点默认 `PSFT_HR`，支持环境 `node` / `PEOPLESOFT_NODE`。显示环境名和用户名，隐藏密码和 Token。
+已有环境先确认目标和工作工程。沿用明确指定的环境与 Project，`active_project` 只记录上次选择。只读任务不登记工程。
 
-- 路由缺失查部署；401/403 或明确未授权查权限；180/74“找不到类”查 Handler 和包依赖；连接/认证失败查环境。按 preflight 的 NEXT 处理。
-- 安装完成后运行 `healthcheck --refresh`；认证及 20 个必需读取操作通过才报告基本安装就绪。它不证明写权限可用。查询探测默认 `JOB.EMPLID`，替换时选择索引字段。
-- 已迁移环境使用 `env layout split`；未迁移环境保留 legacy。权限、部署或网络失败时不自动回退。SQL 写操作需先 Build 审计表和唯一索引、单独授权，再用 `--include-sql-write` 验证。详见 [安装与授权](references/01-auth-api.md)。
-
-## 读取、修改和验证
-
-1. 先读结构/正文，保存原始 `version` 快照；创建前也读取不存在名称。所有已开放的定义写入使用原始 `expectedVersion`，不能在保存前刷新基线掩盖冲突。
-2. 正文和复杂补丁保存为 UTF-8 文件，通过 `--file` 等参数提交。`view-code` / `view-sql` 会下载工作副本和适用的 `.snapshot.json`；缓存不代替服务器当前状态。具体编码按对象文档，不能统一套 Base64。
-3. 缺版本 428、冲突 409 时保留改稿及原快照，不自动换版本重试。结果不明先回读实际状态；保存、回读和工程登记分开报告，不能把部分成功当作整体回滚。
-4. 成功后独立回读；写入按返回的完整键登记已确认的工程，已有成员也恢复 Unknown / Copy / Upgrade on / Done off。明确删除使用相应 Delete 键；自动登记范围见 [Project](references/11-oper-project-defn-api.md)。
-
-`modify-code` 拒绝空白正文；删除程序使用 `delete-code`，删除类/包、Label、字段、AE 子对象或整份定义使用各自明确命令。先核对删除范围和快照，可用时先 `--dry-run`；真正删除须验证原生不存在及工程标记。Service / Service Operation 配置使用 `plan-configure`，整套操作删除及空 Service 删除使用 `plan-delete` 的完整原始计划。
-
-```powershell
-python scripts/peoplesoft_api.py search field EMPLID
-python scripts/peoplesoft_api.py record struct MY_RECORD
-python scripts/peoplesoft_api.py component struct JOB_DATA --deep
-python scripts/peoplesoft_api.py project struct MY_PROJECT
+```sh
+python -B scripts/peoplesoft_api.py env current
+python -B scripts/peoplesoft_api.py project current
+python -B scripts/peoplesoft_api.py preflight --refresh
 ```
 
-参数以 `<命令> --help` 为准。对象限制和迁移语义必须读取对应参考，不把某类对象的删除或版本行为推广到其他对象。
+- `preflight` 用于检查读取和服务端能力。用 `deployment --environment ENV_NAME --json` 核对已部署程序。遇到 `review` 时先比较差异，保留目标上的独有改动。
+- 需要切换会话语言时用 `auth --language ZHS` 或 `auth --language ENG`。选择保存在当前环境的会话缓存内，刷新时沿用。`auth --language DEFAULT` 恢复默认语言。登录后用只读消息目录核对实际语言，见[认证说明](references/01-auth-api.md#认证)。
+- 修改 Record 的 `descr` 或 `comment` 前确认目标语言。非基准语言只更新当前语言的翻译。切换语言后重新读取结构并核对原稿，所有语言共用一个 Record 版本。详见[Record 文本](references/06-record-defn-api.md#record-文本与登录语言)。
+- 修改已有 [AE 程序头](references/05-app-engine-api.md#修改已有程序头)用 `ae modify`，修改[应用根包](references/03-app-pkg-api.md#修改已有根包)用 `app-pkg modify-root`。在目标语言用 `struct` 取原始结构快照，按需传 `--descr` 和 `--comment`，先用 `--dry-run --json` 核对语言和两列。省略表示保留，显式空串表示清空。
+- [消息集说明译文](references/15-message-catalog-api.md#消息集说明译文)使用 `message-catalog translate-set` 和非基准 `--language`，不传 `--number`。先用同语言 `struct` 取快照，预演并保存 `--descr` 或 `--descr-short`。只撤回该语言的集说明用 `delete-set-translation`。
+- 只改 XLAT 译文用 [field translate-xlat](references/06-record-defn-api.md#单独修改一个语言的-xlat-译文)。先取 `list-xlat` 的原始快照，指定值、生效日和非基准 `--language`，预演再保存。`modify-xlat` 修改基准值，`delete-xlat` 删除该日期的所有译文和基准值。
+- 路由缺失时核对部署和活动绑定。401/403 时核对认证与授权。180/74 时检查 Handler 和包依赖。安装后执行 `healthcheck --refresh`，再单独验证任务所需写权限。
+- 凭据只保存在本机安全配置中。不得将密码、Token 或认证头写进文件示例、日志和交付物。外部系统接入 MetaData 时，由目标管理员[手工创建缺失的角色并关联许可权列表](references/install-discovery.md#预置许可权和角色)，再按需分配给接口账号。业务 SQL 写入需独立授权及审计，禁止用 SQL 直接改 PeopleTools 定义表。
 
-维护工具部署工程 `C_META_DATA_PKG` 时只登记接口及实际运行依赖。电子表格、演示/探针、测试删除键和非运行兼容类留在各自工程；共用 JavaReflect 不意味着所有调用者都应进入核心工程。仅引用且未修改的系统标准 Field 不单独登记；Record 上的 Key/Required 等设置属于 Record，不是全局 Field 修改。消息翻译复用系统 `MESSAGE_CATALOG1` / `MESSAGE_CATALOG_CI`，不重新引入已退役的自建组件。
+## 管理入口
 
-AD 导出 XML/INI 按原始字节交付，包括来源环境地址；不替换地址、TOOLSREL、源码、编译块或其他内容。定义变更先在 PeopleSoft 完成，再原生导出，复制与打包后核对原文件哈希。
+维护消息目录、服务及服务操作可用 [ps-admin](references/ps-admin.md)。先指定 `--environment`，写入和预演再指定 `--project`。原有 ps-cli 命令仍可用，每次保存只选一个入口。核对账号权限时同时检查有效登录时段和操作授权。
+
+## 读取、预览与保存
+
+1. 按完整对象键读取结构或正文，保留最初的 `snapshotPath`、`version` 和工作副本。创建前先确认同名对象不存在。再次读取产生独立快照，多份基线并存时用原始 `--snapshot` 或已绑定的文件。
+2. Record 和 Field 可通过 `struct 名称 --draft edit.json` 生成绑定基线的补丁。正文使用 `view-code` 或 `view-sql` 返回的工作副本，按对象文档指定的编码提交。不要把缓存当成当前服务器状态。
+3. 用 `record diff` 或 `page diff` 核对范围和依赖。Record 默认保留未列字段。Page 遗漏已有控件会阻止同步。需要验证服务端回放时再用 `page apply --dry-run`。
+4. 写入使用原始 `expectedVersion`。应用包结构对应 `PSPACKAGEDEFN.VERSION`，类 PeopleCode 对应该程序的 `PSPCMPROG.VERSION`。同一包内不同程序的版本分别读取。
+5. 保存后独立回读，按返回的完整键核对 Project。普通 Copy 成员应为 Unknown、Upgrade on、Done off。删除保留相应 Delete 迁移键。交付前用 `project validate` 检查成员和源定义。
+6. 用户已授权清理的本轮临时工程，先清测试定义和译文，核对成员范围，再用 [project delete](references/11-oper-project-defn-api.md#删除工程容器) 预演、删除并回读。无需对每个临时工程重复请求确认。该命令只移除工程及成员关系。保留正式工程和仍需迁移的键。
+
+```sh
+python -B scripts/peoplesoft_api.py record struct MY_RECORD --draft edit.json
+python -B scripts/peoplesoft_api.py record diff MY_RECORD edit.json --json
+python -B scripts/peoplesoft_api.py page structure MY_PAGE --output page.json
+python -B scripts/peoplesoft_api.py page diff MY_PAGE page.json --json
+python -B scripts/peoplesoft_api.py project validate MY_PROJECT --json
+```
+
+修改 [Oracle 视图 SQL](references/06-record-defn-api.md#oracle-视图修改与重建) 时，用 `record view-sql --json` 找到 `usedForBuild=true` 的文件。没有任何 SQL 时使用默认空文件。保存后核对 `buildStatement`，确认需要重建时用返回的 `structureSnapshotPath` 执行 `record create-view`。仅改默认 SQL 可能不会改变 AD 选中的 Oracle 专用语句。
+
+## 处理失败与删除
+
+- 428 表示缺少版本，409 表示基线已变化。保留原稿与快照，按[三方比较与合并](references/06-record-defn-api.md#三方比较与合并)核对当前定义，确认新稿后再提交。禁止刷新版本自动重试。
+- 分别报告保存、回读、工程登记结果。返回结果不明时先查服务器。`page apply` 返回 `partial_success` 时页面已保存，按[页面保存结果](references/07-page-defn-api.md#page-apply-结果与恢复)只补未完成的步骤，避免重复提交。
+- 删除程序使用 `delete-code`。类、包、Label、字段、AE 子对象和整份定义使用各自的删除命令。先核对影响范围并在支持时预演，完成后验证定义已不存在及迁移键正确。服务配置和删除分别保留 `plan-configure` 和 `plan-delete` 生成的原始计划。
+
+## 核对迁移工程
+
+`C_META_DATA_PKG` 同时是 AD Project 名和应用根包名。部署需要完整 Project，包含实际接口、JSON 与公共运行依赖。仅引用的系统 Field 不单独登记。Key、RequiredField 等属于 Record 上的字段属性。消息翻译复用系统 `MESSAGE_CATALOG1` 和 `MESSAGE_CATALOG_CI`。
+
+日常维护在 PeopleSoft 编译、回读并验证。需要交付时用 AD 原生导出，检查日志、成员、依赖、TOOLSREL 及编译块。XML 和 INI 包括来源地址在内的全部字节保持原样，复制或打包后与原文件逐一核对 SHA-256。
 
 ## 按任务读取
 
 | 任务 | 参考 |
 |---|---|
-| 安装 Skill、部署到新环境并验收 | [Agent 完整安装流程](INSTALL.md) |
+| 安装、部署与验收 | [安装与验收](INSTALL.md) |
 | 认证、读写权限、原生导入导出参数 | [安装与授权](references/01-auth-api.md) |
 | 维护工具、理解入口和公共依赖 | [架构与交付边界](references/architecture.md) |
 | 搜索定义 | [搜索](references/02-search-defn-api.md) |
@@ -81,4 +97,4 @@ AD 导出 XML/INI 按原始字节交付，包括来源环境地址；不替换�
 | 未解决问题、未验收和延期范围 | [已知问题](references/known-code-issues.md) |
 | 版本、分批交付与发行条件 | [发布规划](references/release-roadmap.md) |
 
-主要开发版本为 PeopleTools 8.60，已在 Oracle / 8.60.10 验证；2.0.3 已在 Oracle / 8.55 验收部分读取、Service 长描述及版本保护，范围见 [PeopleTools 兼容记录](references/peopletools-compatibility.md)。其他功能、版本及补丁按目标编译、配置和所需功能逐项验证，不以 8.57 划硬门槛。“未验证”不等于“不支持”，也不保证大部分功能已经可用；以实际原生错误和验收结果报告可用范围。Page 属性按已有证据每批 10–20 项交付，Fluid 暂缓；SOAP Validation=Y 间歇性 119,40 未关闭；CI 引用和 CI 多语言子结构后置。正式发行不将这些问题或未验收项视为已解决。
+主要验证环境为 Oracle / PeopleTools 8.60.10。其他版本按[兼容记录](references/peopletools-compatibility.md)和目标端的编译、授权、运行结果说明可用范围。

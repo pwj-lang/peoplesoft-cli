@@ -5,7 +5,8 @@ import io
 import json
 import time
 from pathlib import Path
-from definition_operations import _context
+import edit_snapshots as snapshots
+from definition_operations import snapshot_version, _context
 import object_operations as ops
 
 COMMANDS=('service','service-op','message-catalog','portal')
@@ -16,10 +17,14 @@ def context(api, keys):
     return dict(_context(api,keys['kind'],keys['name']),definitionKeys=keys)
 
 
-def path(api,keys,workflow=None):
+def _key_path(api,keys,workflow=None):
     identity=dict(context(api,keys),workflow=workflow)
     key=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()[:20]
     return api._artifact_dir()/f'managed_{key}.snapshot.json'
+
+
+def path(api, keys, workflow=None):
+    return snapshots.resolve(api, _key_path(api, keys, workflow))
 
 
 def require(api,keys,data):
@@ -28,8 +33,8 @@ def require(api,keys,data):
     reported=data.get('versionKeys')
     if keys['kind']=='catalog' and 'language' not in keys and isinstance(reported,dict):
         reported={k:v for k,v in reported.items() if k!='messageNumber'}
-    if (data.get('managedVersionControl')!=1 or not isinstance(data.get('version'),str)
-            or not data['version'].startswith(PREFIXES[keys['kind']]) or reported!=keys):
+    snapshot_version(api, data, 'managedVersionControl', PREFIXES[keys['kind']])
+    if reported != keys:
         raise api.PSAPIError('服务端缺少匹配完整键的原始版本保护；请部署配套 ManagedVersion 和处理类后重新读取。')
 
 
@@ -40,19 +45,23 @@ def read(api,endpoint,keys):
 
 
 def save(api,keys,data,workflow=None,destination=None):
-    destination=destination or path(api,keys,workflow)
     result=dict(data,**context(api,keys),artifactKind='managed-workflow' if workflow else 'structure')
     if workflow:result['workflowKind']=workflow
-    api._write_json_atomic(destination,result)
+    destination = snapshots.capture(api, destination or _key_path(api, keys, workflow),
+                                    result, fixed=destination is not None)
     result['snapshotPath']=str(destination)
     return result
 
 
 def snapshot(api,args,keys,workflow=None):
     file=Path(args.snapshot).resolve() if args.snapshot else path(api,keys,workflow)
-    try:data=json.loads(file.read_text('utf-8-sig'))
+    try:data=snapshots.read(api, file)
     except (OSError,ValueError) as exc:
         raise api.PSAPIError('缺少可用的原始快照；先 struct/view、plan-configure 或 plan-delete，或使用 --snapshot。') from exc
+    return _validate_snapshot(api, data, keys, workflow)
+
+
+def _validate_snapshot(api, data, keys, workflow=None):
     if not isinstance(data,dict) or any(data.get(k)!=v for k,v in context(api,keys).items()):
         raise api.PSAPIError('快照的环境、服务器、节点、账号、类型、名称或完整键不符。')
     if workflow:
@@ -81,7 +90,7 @@ def conflict(api,endpoint,keys,error):
 
 
 def write(api,endpoint,keys,payload,original):
-    try:return api._api_call(endpoint,dict(keys,**payload,expectedVersion=original['version']))
+    try:return api._api_call(endpoint,dict(keys,**payload,expectedVersion=original.get('version')))
     except api.PSAPIError as exc:
         if exc.code==409:conflict(api,endpoint,keys,exc)
         raise
@@ -89,7 +98,7 @@ def write(api,endpoint,keys,payload,original):
 
 def after(api,endpoint,keys,result):
     actual=read(api,endpoint,keys)
-    if actual['version']!=result['version']:
+    if actual.get('version')!=result.get('version'):
         conflict(api,endpoint,keys,api.PSAPIError('保存后定义再次变化，请核对当前状态。',code=409))
     return actual
 
@@ -129,11 +138,96 @@ def definitions(api,args):
     return result
 
 
+def related_keys(keys, original, payload):
+    kind = keys['kind']
+    op = payload['operationType']
+    patch = payload.get('properties', {})
+    owners = set()
+    if kind == 'permission':
+        owners.add(('operation', keys['name']))
+    elif kind == 'operation':
+        old, new = original.get('Servicename'), patch.get('Servicename')
+        if op == 'delete' or (new and new != old):
+            owners.update(('service', name) for name in (old, new) if name)
+    elif kind == 'portal':
+        old, new = original.get('PrntObjName'), patch.get('PrntObjName')
+        if op == 'delete' or (new and new != old):
+            owners.update(('portal', keys['PortalName'], 'F', name) for name in (old, new) if name)
+        link = patch.get('LinksObjectName', original.get('LinksObjectName'))
+        if op != 'delete' and link:
+            owners.add(('portal', patch.get('LinksPortalName', original.get('LinksPortalName')), 'C', link))
+    return owners
+
+
+def _related_target(owner):
+    if owner[0] == 'portal':
+        return dict(kind='portal', PortalName=owner[1], RefType=owner[2], name=owner[3])
+    return dict(kind=owner[0], name=owner[1])
+
+
+def guard_related(api, keys, original, payload, planning=False, files=None):
+    if original.get('managedVersionControl') != 2:
+        if files:
+            raise api.PSAPIError('关联快照需要原生版本保护。')
+        return
+    owners = related_keys(keys, original, payload)
+    captured = original.get('relatedVersions') or {}
+    explicit = {}
+    for file in files or ():
+        try:
+            data = snapshots.read(api, file)
+        except (OSError, ValueError) as exc:
+            raise api.PSAPIError('无法读取关联对象原始快照。') from exc
+        matches = [owner for owner in owners if data.get('definitionKeys') == _related_target(owner)]
+        if len(matches) != 1 or matches[0] in explicit:
+            raise api.PSAPIError('重复或无关的关联快照，请核对完整对象键。')
+        owner = matches[0]
+        baseline = _validate_snapshot(api, data, _related_target(owner))
+        if not baseline['exists'] or type(baseline.get('version')) is not int or baseline['managedVersionControl'] != 2:
+            raise api.PSAPIError('关联对象需要已存在且具有原生版本的结构快照。')
+        explicit[owner] = baseline
+    versions = {}
+    for owner in sorted(owners):
+        identity = '|'.join(owner)
+        if identity in captured:
+            if owner in explicit and explicit[owner]['version'] != captured[identity]:
+                raise api.PSAPIError('关联快照不能替换原始快照已记录的版本。')
+            versions[identity] = captured[identity]
+            continue
+        if keys['kind'] == 'permission' and not original.get('operationExists', True):
+            if owner in explicit:
+                raise api.PSAPIError('原始权限快照对应的操作不存在。')
+            continue
+        target = _related_target(owner)
+        command = 'service-op' if owner[0] == 'operation' else owner[0]
+        if planning:
+            baseline = read(api, ops.ENDPOINTS[command], target)
+        elif owner in explicit:
+            baseline = explicit[owner]
+        else:
+            from types import SimpleNamespace
+            baseline = snapshot(api, SimpleNamespace(snapshot=None), target)
+        if not baseline['exists']:
+            raise api.PSAPIError('关联的保存目标不存在：' + identity)
+        versions[identity] = baseline['version']
+    if planning:
+        original['relatedVersions'] = dict(captured, **versions)
+    if versions:
+        payload['expectedRelatedVersions'] = versions
+    if keys['kind'] == 'portal' and keys['RefType'] == 'F' and 'Permission' in payload.get('collections', {}):
+        if 'descendantVersions' not in original:
+            raise api.PSAPIError('原始 Folder 快照缺少继承权限涉及的子定义版本。')
+        payload['expectedDescendantVersions'] = original['descendantVersions']
+
+
 def plan_configure(api,args,endpoint,keys):
     items=definitions(api,args)
     root=read(api,endpoint,keys)
     targets=[dict(keys=k,before=read(api,endpoint,k)) for k,entry in items]
-    if read(api,endpoint,keys)['version']!=root['version']:
+    for (child, entry), target in zip(items, targets):
+        action = 'modify' if target['before']['exists'] or child['kind'] == 'permission' else 'create'
+        guard_related(api, child, target['before'], dict(entry, operationType=action), planning=True)
+    if read(api,endpoint,keys).get('version')!=root.get('version'):
         conflict(api,endpoint,keys,api.PSAPIError('配置计划读取期间操作图已改变。',code=409))
     return save(api,keys,dict(root=root,targets=targets),'configure')
 
@@ -145,7 +239,8 @@ def plan_delete(api,args,endpoint,keys):
     planning=SimpleNamespace(**vars(args));planning.op='plan-delete';planning.snapshot=None;planning.output=None
     with contextlib.redirect_stdout(io.StringIO()):
         result=ops._delete_operation(api,planning,keys,lambda action:api._api_call(endpoint,dict(keys,operationType=action)))
-    if read(api,endpoint,keys)['version']!=root['version']:
+    verified = read(api, endpoint, keys)
+    if verified.get('version') != root.get('version') or verified.get('dependentVersions') != root.get('dependentVersions'):
         conflict(api,endpoint,keys,api.PSAPIError('删除计划读取期间操作图已改变。',code=409))
     for target in result['deletePlan']:require(api,target['keys'],target['before'])
     return save(api,keys,dict(root=root,targets=result['deletePlan']),'delete')
@@ -167,9 +262,18 @@ def workflow(api,args,endpoint,keys):
             raise api.PSAPIError('配置键或权限列表已改变，必须重新生成原始计划。')
         for (k,entry),target in zip(entries,targets):
             action='modify' if k['kind']=='permission' or target['before']['exists'] else 'create'
-            steps.append(dict(k,**entry,operationType=action,expectedVersion=target['before']['version']))
+            steps.append(dict(k,**entry,operationType=action,expectedVersion=target['before'].get('version')))
     else:
-        steps=[dict(t['keys'],operationType='delete',expectedVersion=t['before']['version']) for t in targets]
+        steps=[dict(t['keys'],operationType='delete',expectedVersion=t['before'].get('version')) for t in targets]
+    for step, target in zip(steps, targets):
+        guard_related(api, target['keys'], target['before'], step)
+    if kind == 'delete' and original['root'].get('managedVersionControl') == 2:
+        children = original['root'].get('dependentVersions')
+        if not isinstance(children, dict):
+            raise api.PSAPIError('原始计划缺少操作子定义及许可权列表的数据库版本。')
+        for step in steps:
+            if step['kind'] == 'operation':
+                step['expectedDependentVersions'] = children
     project,_=ops._project(api,args)
     result=write(api,endpoint,keys,dict(operationType='workflow',steps=steps,dryRun=args.dry_run),original['root'])
     if not args.dry_run:
@@ -179,7 +283,7 @@ def workflow(api,args,endpoint,keys):
             if kind=='delete':
                 if current['exists']:raise api.PSAPIError('服务操作删除回读仍存在。')
             elif target['keys']['kind']=='permission':
-                if current.get('access')!=4:raise api.PSAPIError('操作授权回读不符。')
+                _verify_operation_access(api, current, 4)
             else:ops._verify(api,current,entries[index][1])
             typ,values=ops._project_values(target['keys'],result['results'][index])
             if target['keys']['kind']!='permission':ops._register(api,project,typ,values,kind=='delete')
@@ -219,7 +323,7 @@ def service_delete(api, args, endpoint, keys):
     root = original['root']
     if (root.get('serviceDeleteVersion') != 1 or not root.get('exists')
             or len(original['targets']) != 1 or original['targets'][0]['keys'] != keys
-            or original['targets'][0]['before']['version'] != root['version']):
+            or original['targets'][0]['before'].get('version') != root.get('version')):
         raise api.PSAPIError('Service 删除需要匹配的原始单定义计划；先运行 service plan-delete。')
     blockers = sorted(set([row['Operationname'] for row in root.get('Serviceopr', [])]
                          + root.get('ownedOperations', [])))
@@ -234,12 +338,19 @@ def service_delete(api, args, endpoint, keys):
     if actual['exists'] is not args.dry_run:
         raise api.PSAPIError('Service 删除/预演后的原生存在状态不符。')
     if args.dry_run:
-        if actual['version'] != root['version']:
+        if actual.get('version') != root.get('version'):
             conflict(api, endpoint, keys, api.PSAPIError('Service dry-run 后版本变化。', code=409))
     else:
         ops._register(api, project, ops.TYPES['service'], [args.name], True)
     result.update(verified=True, project=project, environment=api.ENVIRONMENT)
     return ops._output(api, args, result)
+
+
+def _verify_operation_access(api, actual, access):
+    if not isinstance(actual, dict) or actual.get('access') != access:
+        raise api.PSAPIError('操作权限回读不符。')
+    if actual.get('exists') is not (access == 4):
+        raise api.PSAPIError('操作授权映射与预期不符。请核对许可权列表和配套服务版本，避免直接重试。')
 
 
 def handle(api,args):
@@ -283,11 +394,23 @@ def handle(api,args):
         return ops._output(api,args,result)
     original=snapshot(api,args,keys)
     before=read(api,endpoint,keys)
-    if before['version']!=original['version']:
+    if before.get('version')!=original.get('version'):
         conflict(api,endpoint,keys,api.PSAPIError('定义在原始快照之后已被修改。',code=409))
     project,_=ops._project(api,args)
     action={'create-set':'createSet','delete-child':'deleteChild','set-attribute':'modify','delete-attribute':'deleteChild','set-permission':'modify','delete-permission':'deleteChild','move':'modify'}.get(args.op,args.op)
     patch=ops._patch(api,args)
+    set_translation = ops._is_set_translation(args)
+    if set_translation:
+        patch = ops._set_translation_plan(api, args, patch, original, before)
+        action = 'deleteChild' if args.op == 'delete-set-translation' else 'modify'
+    if keys["kind"] == "portal":
+        from portal_security import apply_security
+        apply_security(api, args, patch, original)
+        if keys["RefType"] == "C" and "IsVisible" in patch.get("properties", {}):
+            import server_capabilities as capabilities
+            report = capabilities.fetch(api)
+            if report is not None:
+                capabilities.require(api, report, "portal", "crefVisibility")
     if keys['kind']=='catalog' and args.op=='modify' and args.number is None and set(patch.get('properties',{}))&{'text','explanation','severity'}:
         raise api.PSAPIError('消息正文修改需要 --number。')
     if keys['kind']=='portal' and original['exists'] and args.type!='folder' and original.get('IsLink')!=(args.type=='link'):
@@ -299,15 +422,22 @@ def handle(api,args):
         payload['access']=4 if args.access=='full' else 0
     elif action in ('modify','deleteChild') and not patch:
         raise api.PSAPIError('未提供修改内容。')
+    guard_related(api, keys, original, payload, files=getattr(args, 'related_snapshot', None))
     result=write(api,endpoint,keys,payload,original)
     require(api,keys,result)
+    if set_translation and args.dry_run:
+        ops._verify_set_translation(api, args, original, result, patch, after(api, endpoint, keys, result))
+    if args.dry_run and keys['kind'] == 'permission':
+        _verify_operation_access(api, result.get('after'), payload['access'])
     if not args.dry_run:
         actual=after(api,endpoint,keys,result)
-        if keys['kind']=='catalog':ops._catalog_verify(api,args,result,patch,actual)
+        if set_translation:
+            ops._verify_set_translation(api, args, original, result, patch, actual)
+        elif keys['kind']=='catalog':ops._catalog_verify(api,args,result,patch,actual)
         elif action=='delete':
             if actual['exists']:raise api.PSAPIError('删除后定义仍存在。')
         elif keys['kind']=='permission':
-            if actual.get('access')!=payload['access']:raise api.PSAPIError('操作权限回读不符。')
+            _verify_operation_access(api, actual, payload['access'])
         else:ops._verify(api,actual,patch,action=='deleteChild')
         if keys['kind']=='catalog' and result['messageNumber']==0:
             for row in result['after']['messages']:ops._register(api,project,25,[args.name,str(row['messageNumber'])])
@@ -319,6 +449,10 @@ def handle(api,args):
                 ops._verify_service_membership(api,args.name,service,service==actual.get('Servicename'))
                 ops._register(api,project,ops.TYPES['service'],[service])
         result.update(verified=True,project=project)
+        if set_translation and args.op == 'delete-set-translation':
+            result['translationMigration'] = dict(projectAction='Copy', nativeCopyDeletesMissingTranslations=False,
+                replayInTargetEnvironment=True, replayArguments=['message-catalog', args.op, args.name,
+                '--language', args.language, '--project', project])
         if keys['kind']=='catalog' and args.language and action=='delete':
             result['translationMigration']=dict(projectAction='Copy',nativeCopyDeletesMissingTranslations=False,replayInTargetEnvironment=True,replayArguments=['message-catalog','delete',args.name,'--number',str(args.number),'--language',args.language,'--project',project])
     result['environment']=api.ENVIRONMENT

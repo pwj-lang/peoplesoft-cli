@@ -3,12 +3,14 @@ import hashlib
 import json
 import time
 from pathlib import Path
+import edit_snapshots as snapshots
 
-from definition_operations import _context, _path, _save
+from definition_operations import snapshot_version, _context, _path, _save
 
 ENDPOINTS = {'html': 'AI_OPER_HTML_DEFN.v1/', 'image': 'AI_OPER_HTML_DEFN.v1/', 'stylesheet': 'AI_OPER_STYLESHEET_DEFN.v1/'}
 FIELDS = {'html': 'ContStrData', 'image': 'ContStrData', 'stylesheet': 'ExtStyleSheetStr'}
 PREFIXES = {'html': 'html1:', 'image': 'image1:', 'stylesheet': 'css1:'}
+IMAGE_BLOBS = ('blobFingerprint', 'translationBlobFingerprint')
 
 
 def _read(api, kind, name, operation='struct'):
@@ -16,10 +18,12 @@ def _read(api, kind, name, operation='struct'):
 
 
 def _require_version(api, kind, data):
-    if (data.get(kind + 'VersionControl') != 1 or not isinstance(data.get('version'), str)
-            or not data['version'].startswith(PREFIXES[kind])):
-        raise api.PSAPIError(f'服务端缺少 {kind} 版本保护；部署配套处理类并重新读取，未写入。')
-    if kind == 'image' and data.get('exists') and any(not isinstance(data.get(k), str) for k in ('blobFingerprint','translationBlobFingerprint')):
+    snapshot_version(api, data, kind + 'VersionControl', PREFIXES[kind])
+    if (kind == 'image' and data.get('imageVersionControl') == 2 and 'exists' in data and
+            data['exists'] is not data.get('versionExists')):
+        raise api.PSAPIError('Image 的存在状态与数据库版本不一致，请核对实际定义。')
+    if kind == 'image' and data.get('exists') and any(
+            not isinstance(data.get(k), str) or not data[k].strip() for k in IMAGE_BLOBS):
         raise api.PSAPIError('Image 读取缺少完整 BLOB 指纹；先更新服务端并读取新的原始快照。')
 
 
@@ -41,7 +45,7 @@ def _snapshot(api, args):
     if not path.is_file():
         raise api.PSAPIError(f'缺少 {args.cmd} 原始快照：先 {args.cmd} struct，或使用 --snapshot。')
     try:
-        data = json.loads(path.read_text('utf-8-sig'))
+        data = snapshots.read(api, path, args.content_file)
     except (OSError, ValueError) as exc:
         raise api.PSAPIError(f'无法读取 {args.cmd} 快照：{path}') from exc
     if not isinstance(data, dict) or any(data.get(k) != v for k, v in _context(api, args.cmd, args.name).items()):
@@ -61,6 +65,9 @@ def _conflict(api, args, error):
             api._artifact_dir() / f'{prefix}{args.cmd}_{args.name}.structure.json')))
         if latest.get('exists'):
             paths.extend(map(str, _save_content(api, args.cmd, args.name, latest, prefix)))
+            if args.op == 'modify' and args.content_file:
+                from edit_merge import compare_file
+                paths.append(compare_file(api, args.content_file, _snapshot(api, args), latest, FIELDS[args.cmd]))
     except Exception as exc:
         paths.append('最新状态读取失败：' + str(exc))
     raise api.PSAPIError(str(error), code=409,
@@ -94,11 +101,11 @@ def handle(api, args):
     project, _ = ops._project(api, args)
     before = _read(api, kind, name)
     _require_version(api, kind, before)
-    if before['version'] != original['version']:
+    if before.get('version') != original.get('version'):
         _conflict(api, args, api.PSAPIError('定义已在原始快照之后被修改。', code=409))
     if args.op == 'create' and before.get('exists'):
         raise api.PSAPIError('定义已存在；尚未创建。')
-    payload = dict(kind=kind, name=name, operationType=args.op, expectedVersion=original['version'],
+    payload = dict(kind=kind, name=name, operationType=args.op, expectedVersion=original.get('version'),
                    dryRun=args.dry_run, **patch)
     try:
         result = api._api_call(ENDPOINTS[kind], payload)
@@ -110,7 +117,7 @@ def handle(api, args):
     if not args.dry_run:
         after = _read(api, kind, name)
         _require_version(api, kind, after)
-        if after['version'] != result['version']:
+        if after.get('version') != result.get('version'):
             _conflict(api, args, api.PSAPIError('定义在保存后再次被修改；需核实当前状态。', code=409))
         ops._verify(api, after, patch)
         typ, values = (49, [name, '1']) if kind == 'image' else (51, [name, '4']) if kind == 'html' else (50, [name])
@@ -121,6 +128,16 @@ def handle(api, args):
     return result
 
 
+def _check_image_source(api, name, snapshot, *, before):
+    actual = _read(api, 'image', name)
+    _require_version(api, 'image', actual)
+    if actual.get('exists') is not True or any(
+            actual.get(k) != snapshot.get(k) for k in ('version', *IMAGE_BLOBS)):
+        if before:
+            raise api.PSAPIError('源 Image 的版本或 BLOB 已变化，未发送克隆请求。请重新读取源图。', code=409)
+        raise api.PSAPIError('克隆后源 Image 的版本或 BLOB 与快照不符。请核对实际状态，不要直接重试。')
+
+
 def clone_image(api, args):
     import object_operations as ops
     if not args.source or args.source == args.name or args.file or args.content_file or args.descr:
@@ -129,29 +146,34 @@ def clone_image(api, args):
     if original.get('exists'):
         raise api.PSAPIError('目标 Image 已存在；不覆盖。')
     source_path = Path(args.source_snapshot).resolve() if args.source_snapshot else _path(api, 'image', args.source)
-    try: source = json.loads(source_path.read_text('utf-8-sig'))
+    try: source = snapshots.read(api, source_path)
     except (OSError, ValueError): raise api.PSAPIError('缺少源 image struct 原始快照。') from None
-    if any(source.get(k) != v for k, v in _context(api, 'image', args.source).items()) or source.get('exists') is not True:
+    if (source.get('artifactKind') != 'structure' or source.get('exists') is not True or
+            any(source.get(k) != v for k, v in _context(api, 'image', args.source).items())):
         raise api.PSAPIError('源 Image 快照环境、对象或存在状态不符。')
     _require_version(api, 'image', source)
     project, _ = ops._project(api, args)
+    _check_image_source(api, args.source, source, before=True)
     payload = dict(kind='image', name=args.name, operationType='create', sourceName=args.source,
-                   expectedSourceVersion=source['version'], expectedVersion=original['version'], dryRun=args.dry_run)
+                   expectedSourceVersion=source.get('version'), expectedVersion=original.get('version'), dryRun=args.dry_run)
     result = api._api_call(ENDPOINTS['image'], payload)
     _require_version(api, 'image', result)
     target = _read(api, 'image', args.name)
-    source_after = _read(api, 'image', args.source)
-    if source_after.get('version') != source['version']:
-        raise api.PSAPIError('源 Image 在克隆后发生变化；检查实际状态，不重试。')
+    _require_version(api, 'image', target)
+    _check_image_source(api, args.source, source, before=False)
+    if result.get('dryRun') is not args.dry_run:
+        raise api.PSAPIError('Image 克隆响应的 dryRun 与请求不符。请先核对目标，未登记工程。')
     if args.dry_run:
-        if target.get('exists') or target.get('version') != original['version']:
+        # NativeAdapter skips SaveNewDefn. These fingerprints belong to the absent target.
+        if (target.get('exists') is not False or
+                any(target.get(k) != original.get(k) for k in ('version', *IMAGE_BLOBS))):
             raise api.PSAPIError('Image dry-run 未保持目标缺席状态。')
     else:
-        if (not target.get('exists') or target.get('version') != result['version'] or
-                target.get('blobFingerprint') != source.get('blobFingerprint') or
-                target.get('translationBlobFingerprint') != source.get('translationBlobFingerprint')):
+        if (target.get('exists') is not True or target.get('version') != result.get('version') or
+                any(target.get(k) != source[k] or result.get(k) != source[k] for k in IMAGE_BLOBS)):
             raise api.PSAPIError('Image 已写入，但原生 BLOB 独立回读不符；检查实际状态。')
         ops._register(api, project, 49, [args.name, '1'])
-    result.update(verified=True, project=project, dryRun=args.dry_run)
+    result.update(verified=True, project=project, sourceUnchanged=True, targetAbsent=args.dry_run,
+                  saved=not args.dry_run, blobCopyVerified=not args.dry_run, projectRegistered=not args.dry_run)
     ops._output(api, args, result)
     return result

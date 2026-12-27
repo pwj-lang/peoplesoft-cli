@@ -112,9 +112,35 @@ def _control(struct, ident):
         raise ValueError(f'控件不存在或不唯一：pnlFldId={ident}')
     return matches[0]
 
+TITLE_CONTAINERS = {'grid', 'groupBox'}
+
+
+def _validate_container_title(control, patch):
+    if control.get('fieldType') not in TITLE_CONTAINERS:
+        return
+    label_type = control.get('raw', {}).get('LBLTYPE')
+    if control['fieldType'] == 'groupBox' and label_type in (2, 3):
+        raise ValueError('分组框继承字段标签。先核对字段、标签 ID 和其他引用，不能按固定标题覆盖。')
+    if label_type == 7:
+        raise ValueError('消息标题应在消息目录维护，不能按固定标题覆盖。')
+    if label_type != 1:
+        raise ValueError('仅可单独修改已有的固定文字标题。')
+    if (set(patch) - {'labelText', 'labelType'} or patch.get('labelType', 1) != 1
+            or not isinstance(patch.get('labelText'), str)):
+        raise ValueError('网格或分组框标题仅支持 --label-text，可保留 --label-type 1。')
+    if len(patch['labelText']) > 60:
+        raise ValueError('网格或分组框标题不能超过 60 个字符。')
+
+
 def _verify_patch(before, after, patch):
     """回读防护。预期行为的独立依据在维护项目的原始AD快照中。"""
     raw = after['raw']
+    if before.get('fieldType') in TITLE_CONTAINERS:
+        text = patch['labelText']
+        expected = dict(before, labelText=text, raw=dict(before['raw'], LBLTEXT=text))
+        if after != expected:
+            raise ValueError('标题回读不符或同一控件的其他属性发生变化。')
+        return
     for key, value in patch.items():
         if key in COLUMNS:
             actual = raw[COLUMNS[key]]
@@ -315,21 +341,23 @@ def write_control(api, args, adding=False):
     from page_operations import fresh_baseline, guarded_call
     from definition_operations import _save
     baseline, before = fresh_baseline(api, args)
-    if before.get('pageVersionControl') != 1:
+    if before.get('pageVersionControl') not in (1, 2):
         raise api.PSAPIError('服务器缺少 Page 原始快照版本保护；尚未写入。')
-    if BATCH7.intersection(patch) and before.get('controlPropertyVersion', 0) < 7:
+    from server_capabilities import page_control_version
+    control_version = page_control_version(api, baseline, before)
+    if BATCH7.intersection(patch) and control_version < 7:
         raise api.PSAPIError('服务器缺少第7批属性能力；尚未写入。')
-    if before.get('controlPropertyVersion', 0) < 1:
+    if control_version < 1:
         raise api.PSAPIError('服务器缺少 Page 属性纠错能力，请先部署首批 OperPageDefn；尚未写入。')
-    if EDIT_RECORD.intersection(patch) and before.get('controlPropertyVersion', 0) < 2:
+    if EDIT_RECORD.intersection(patch) and control_version < 2:
         raise api.PSAPIError('服务器缺少 Edit Record 属性能力2；尚未写入。')
     if (EDIT_LABEL.intersection(patch) or
             (adding and args.control_type in ('editBox', 'dropDown')) or
-            (not adding and {'labelText', 'labelId', 'labelType'}.intersection(patch))) and before.get('controlPropertyVersion', 0) < 3:
+            (not adding and {'labelText', 'labelId', 'labelType'}.intersection(patch))) and control_version < 3:
         raise api.PSAPIError('服务器缺少标签联动能力3；尚未写入。')
-    if DROP_DOWN.intersection(patch) and before.get('controlPropertyVersion', 0) < 5:
+    if DROP_DOWN.intersection(patch) and control_version < 5:
         raise api.PSAPIError('服务器缺少 Drop-Down 显示模式/Prompt字段能力5；尚未写入。')
-    if LAYOUT.intersection(patch) and before.get('controlPropertyVersion', 0) < 6:
+    if LAYOUT.intersection(patch) and control_version < 6:
         raise api.PSAPIError('服务器缺少标签矩形/Custom整体平移能力6；尚未写入。')
     payload = dict(pageName=args.pagename, operationType='addControl' if adding else 'modifyControl', **patch)
     if adding:
@@ -342,13 +370,14 @@ def write_control(api, args, adding=False):
         payload['pnlFldId'] = args.pnl_fld_id
         try:
             original = _control(before, args.pnl_fld_id)
+            _validate_container_title(original, patch)
         except ValueError as exc:
             raise api.PSAPIError(str(exc)) from exc
         if (original.get('fieldType') == 'dropDownList' and
                 (EDIT_LABEL | {'labelText', 'labelId', 'labelType'}).intersection(patch) and
-                before.get('controlPropertyVersion', 0) < 4):
+                control_version < 4):
             raise api.PSAPIError('服务器缺少 Drop-Down 标签联动能力4；尚未写入。')
-    result = guarded_call(api, args, payload, baseline['version'])
+    result = guarded_call(api, args, payload, baseline.get('version'))
     ident = result['pnlFldId']
     try:
         after = api._api_call(endpoint, read)
@@ -378,7 +407,7 @@ def write_control(api, args, adding=False):
     except Exception as exc:
         raise api.PSAPIError(f'控件已写入且回读通过，但工程登记失败：{exc}；仅补登记，不要重发控件写入。') from exc
     _save(api, 'page', args.pagename, after)
-    output = dict(version=after['version'], pageName=args.pagename, pnlFldId=ident, project=project,
+    output = dict(version=after.get('version'), pageName=args.pagename, pnlFldId=ident, project=project,
                   readbackVerified=True, control=current)
     if args.json:
         print(json.dumps(output, ensure_ascii=False, indent=2))

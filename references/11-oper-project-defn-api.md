@@ -1,10 +1,41 @@
 # Project 管理与迁移标记
 
+## 删除工程容器
+
+```powershell
+python scripts/peoplesoft_api.py project struct MY_TEST --output test-original.json --json
+python scripts/peoplesoft_api.py project delete MY_TEST --snapshot test-original.json --dry-run --json
+python scripts/peoplesoft_api.py project delete MY_TEST --snapshot test-original.json --json
+```
+
+2.1.0 随包写类提供 `deleteProject`，使用数字版本协议 2。它对应 AD 的 File → Delete → Project。原生管理器删除工程头、工程语言行及成员关系，保留成员定义和系统删除历史。成员标为 Delete 也不会执行迁移。仍需交付的迁移键要留在原工程。
+
+对已经授权清理的临时测试工程，先按本次创建清单清除测试定义、译文和相关数据，核对无外来成员后再删工程。使用准确的工程名和本环境原始快照。预演的 `memberCount` 和 `translationCount` 分别是成员和工程语言行数。不要把只删工程当成已删定义。
+
+CLI 提交 `expectedVersion`、有序完整 `expectedItems` 和布尔 `dryRun`。服务端加锁后复核每个成员的原生键、动作、Upgrade、Done 和比较状态。AD 导出可能改变版本或 Done，发生 409 应查看差异并重新判断。预演不保存。实际删除后检查 `deleted=true`、`verified=true`、`exists=false`、`versionExists=false`。仅当原活动工程仍是这一项时清空选择。遇到超时或回读异常，先独立读取工程与成员，禁止自动重提。
+
+`project validate` 检查迁移清单。名称允许字母开头，后接大写字母、数字、下划线或连字符，最多 30 位。空工程仅警告。仍有源定义的有效 Delete 成员会导致校验失败，须核对清理目的与成员归属。
+
+## project validate
+
+```powershell
+python scripts/peoplesoft_api.py project validate MY_PROJECT
+python scripts/peoplesoft_api.py project validate MY_PROJECT --snapshot original.structure.json --json --output validation.json
+```
+
+读取 Project，校验四组原生 ID/Value、重复键和 Action、Upgrade、Done。通过只读 SQL 按绑定变量分批验证源端定义。Copy 和 CopyProp 要求存在，Delete 检查已移除，应用类同时核对类定义和 OnExecute 程序，SQL 同时核对头和正文。结束时重读工程以发现核对期间的变化。命令不切换当前工程、写入标记或刷新原始快照。
+
+未随补丁迁移的父包会提示核对目标环境。关闭 Upgrade 或 Action 为 None 的成员列入未检查数量。未知类型明确列出并返回 1。正常返回 0，自动化要求全部检查时同时确认 `valid` 和 `complete` 为 true。无工程、缺失、冲突、读取失败及基线不符均返回 1。
+
+若要发现整个成员的遗漏或多余登记，传入 `project struct` 保存的同环境原始快照。报告以原始快照为起点，列出当前工程中新增、删除及迁移标记差异，同时核对版本。无基线时只核对当前清单的键和定义存在性。目标库依赖、实际复制效果及项目特有的运行依赖清单仍需单独核对。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
-## 原始版本与冲突处理（2026-10-29）
+## 工程版本与保存条件
 
-createProject、modifyProject、insertItem、updateItem、deleteItem 全部要求原始 `expectedVersion`。struct 对存在和不存在名称都返回 `exists`、`version`（`prj1:`）及 `projectVersionControl=1`；创建前也先读取不存在名称。令牌覆盖工程头、全部完整成员键、Action/Upgrade/Done/比较状态及删除/依赖/包含更新行；不包含成员定义本身的正文。PJM、工程头和成员行锁内比较并保存，移除成员操作的提前 CommitWork，整次请求失败回滚。缺少/空版本428，过期409；同值成员更新不推进版本。
+PANWX25 使用 `projectVersionControl=2`。已有工程的 `struct` 返回该 `PROJECTNAME` 的 `PSPROJECTDEFN.VERSION` 数字。修改描述、增删成员或修改迁移标志都提交最初读取的工程版本。不存在时返回 `exists=false` 并省略 `version`，创建提交显式 `expectedVersion: null`。缺字段返回 428，数字已过期或同名工程已被创建返回 409，类型错误或普通修改传 null 返回 400。PJM、工程头和成员行锁覆盖版本比较与保存。同值标志更新保留原版本。
+
+PeopleTools 8.60.10 实测，AD 的 Save Project 会拒绝过期工程并显示 PJM (3,2)。修改成员程序正文本身不推进工程版本。重新打开工程后可以保存 Upgrade 标志改动；原生 Copy Project to File 更新 Done 时也会推进工程版本。`--dry-run` 回滚后返回原始数据库版本，预演创建时省略版本。仍使用 `projectVersionControl=1` 的旧环境沿用 `prj1:` 字符串，服务端切换后重新读取并核对改稿。
 
 ```powershell
 python scripts/peoplesoft_api.py project struct MY_PROJECT --output original.json
@@ -138,7 +169,7 @@ insertItem 的服务端和 CLI 默认均为 `takeAction=1、upgradeAction=0、co
 
 ## 对象类型
 
-这里是 `PSPROJECTITEM.OBJECTTYPE`，与 Search 的 definitionType、PSPROJECTITEM 的 OBJECTID 都是不同编码。
+这里是 `PSPROJECTITEM.OBJECTTYPE`，Search 的 definitionType 使用同一编号；`PSPROJECTITEM.OBJECTID1～4` 表示键类型，使用另一套编号。
 
 | objectType | 类型 | objectValue1~4 |
 |---|---|---|
@@ -168,7 +199,7 @@ insertItem 的服务端和 CLI 默认均为 `takeAction=1、upgradeAction=0、co
 | 82 | Service Operation Version | value1=操作名，value2=Versionname |
 | 83 | Routing | value1=路由名，value2=生效日期 yyyy-MM-dd |
 
-普通 SQL 插入时，CLI 和服务端都对省略或空的 value2 补 `0`；AE SQL 与 View SQL 必须分别显式传 `1`、`2`。子类型不匹配会使 AD 找不到定义。SQL 的 Search definitionType=65 不能作为 Project objectType；App Package 的 Search definitionType=104 也不能用于项目插入。
+普通 SQL 插入时，CLI 和服务端都对省略或空的 value2 补 `0`；AE SQL 与 View SQL 必须分别显式传 `1`、`2`。子类型不匹配会使 AD 找不到定义。SQL 的 Search definitionType 与 Project objectType 均为30，应用包均为57。SQL 的 OBJECTID1=65 表示 SQLID 键类型，不能填入 objectType；原搜索接口65/104编号已停用。
 
 `2.0.0-dev.2` 对 57 类型的非 Delete 插入增加原生 AppPackageDefn.DefnExists 校验，拒绝不存在的包键；Delete 迁移条目允许源端已不存在。57 的 Package/Root/Qualify Path 与 58 的程序路径分段不同，例如：
 
@@ -287,3 +318,11 @@ service、service-op、menu、message-catalog、portal、ci、html、stylesheet 
 - 本环境已观察到并行原生 Compare / 标记恢复争用全局 PSLOCK 并产生 ORA-00060。原生导出、比较、回导及其标记恢复按串行执行；错误后先读实际状态再决定补做范围。退出码和“成功完成”日志之外，还要检查数据库错误及报告内容；部分类型的日志不能代表整轮成功。
 
 截至 2026-10-23，AD 采集中的 9 类成员完整字段、扩展 30 类登记、真实 PeopleCode 差异报告，以及上述应用类创建代码 / 真正删除回读均已验证。REPORTFILTER 从 0 改为 16232832 的原生对照中，同一差异分别生成 0 / 1 项报告。**GUI 自动弹窗仍未单独验收**；30 类登记不等于 30 类目标迁移全部通过。项目多语言、ADS 正向绑定、瞬态 SEC/WORK、全部命名例外和 Copy To Database 等未测范围不写成已支持或永远不使用；不根据空快照补造元数据。
+
+## 工程选择与本地环境
+
+在本地配置明确将 `active_project` 置为空串时，不再从旧工程记录回退。后续写入显式指定 `--project`。单进程选择了其他环境时，记忆工程只更新该环境，保留原来的全局默认环境。若相应连接或账号已变更，先核对前一步的实际保存状态，再决定是否重新选择工程。
+
+### AE 事件与内容成员
+
+类型 43 使用程序、节复合键、步骤和 OnExecute。节复合键按 8/3/9/10 位保存节名、市场、平台和生效日，保留内部填充空格。校验按七组原生键检查 PSPCMPROG。类型 49、51 按名称和内容类型 1、4 检查，类型 50 查样式表头。存在语言内容的样式 900 SVG 在有效 Copy 校验时会提示复核原生导出。8.60 实测 AD 导出的语言块可能重复主图，请另核数据库语言块和 PIA 取图。

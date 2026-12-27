@@ -1,12 +1,16 @@
 # SOAP / REST 服务与服务操作
 
+可从 [ps-admin](ps-admin.md) 调用本页的 `service` 和 `service-op` 命令。将示例中的 `python scripts/peoplesoft_api.py` 换为 `python -B scripts/ps_admin.py --environment ENV_NAME`，写入及预演保留明确的 `--project`。
+
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
-## 原始版本保护（2026-10-29）
+## 原始数据库版本
 
-Service 的 create/modify，以及 Operation、Version、Handler、Routing、操作授权的全部已开放写入，均必须携带先前读取的 `expectedVersion`。view/struct/exists 对不存在名称也返回版本，标记为 `managedVersionControl=1`，并返回精确 `versionKeys`；Service 前缀 `svc1:`，服务操作及子定义/授权为 `ib1:`。缺少或空版本428，过期409；读取期间变化也拒绝。此能力不提供历史版本库。
+Service、Operation、操作版本、Handler、Routing 分别使用 PSSERVICE、PSOPERATION、PSOPRVERDFN、PSOPRHDLR、PSIBRTNGDEFN 的 VERSION。业务版本名 Versionname 和 Routing 生效日属于定义键。响应标记 managedVersionControl=2。
 
-Service 令牌覆盖定义、翻译、所属操作关联及删除等原生行。Operation 根令牌覆盖全部所属版本、消息绑定、Handler、Routing（含各生效日期）、授权及所涉及 Permission List 的头；子定义按精确键保护自身原生行，授权还覆盖对应 Permission List 头及全部操作授权行。关联或其他授权变化也可能使根快照失效。写入在 OPRM/OPRVM/OPRHM/RTDM/SRVM/CLM 的固定锁顺序内校验和保存，失败回滚。
+授权的并发版本归属 PSCLASSDEFN。已有许可权列表即使没有该操作的授权，也返回数字版本，并以 exists 表示实际授权是否存在。写授权另校验原始操作版本。配置工作流先核对所有步骤，再执行写入。删除操作还要求原始 dependentVersions，变更所属服务需校验受影响的服务版本。
 
 CLI 的 view/struct 自动保存绑定环境、服务器、节点、账号和完整键的原始快照。创建先读不存在名称，写入使用此前快照或 `--snapshot`；exists 不推进编辑缓存。409 保留原稿、补丁和原快照，另存最新状态且不重试。原有 stateToken/expectedState 只能作附加检查，不能替代 expectedVersion。
 
@@ -60,30 +64,30 @@ python scripts/peoplesoft_api.py service delete C_MY_SERVICE --snapshot D:\work\
 python scripts/peoplesoft_api.py service delete C_MY_SERVICE --snapshot D:\work\service-delete-plan.json --project MY_PROJECT
 ```
 
-`plan-delete` 是只读操作，保存绑定环境/账号/完整键的原始计划，返回 `deletable`、`blockingOperations`、根定义及版本。非空服务可以生成计划供检查，但 delete 会拒绝；没有 `--cascade`、`--force` 或删除补丁。普通 `struct` 快照不能代替 CLI 删除计划。省略 `--snapshot` 时用该服务最近一次删除计划；首次无计划的 `--dry-run` 可先生成只读计划，实际删除仍须有原始计划。
+`plan-delete` 是只读操作，保存绑定环境/账号/完整键的原始计划，返回 `deletable`、`blockingOperations`、根定义及版本。非空服务可以生成计划供检查，但 delete 会拒绝；没有 `--cascade`、`--force` 或删除补丁。普通 `struct` 快照不能代替 CLI 删除计划。省略 `--snapshot` 时要求该服务的候选计划内容一致。多份不同计划须明确指定原始快照。首次无计划的 `--dry-run` 可先生成只读计划，实际删除仍须有原始计划。
 
 分离部署中计划/回读走 `AI_READ_SERVICE_DEFN_POST`，删除走既有 Write 操作 `AI_OPER_SERVICE_DEFN_POST`；不新增操作和授权。Read 入口拒绝 delete，包括 delete dry-run。只有已有定义写权限的账号可以提交。其他未迁移环境须先安装配套编译工程；读取返回 `serviceDeleteVersion=1` 才代表安装了该能力。
 
 直接 REST 仍使用 `AI_OPER_SERVICE_DEFN.v1/`，请求为普通 JSON：
 
 ```json
-{"kind":"service","name":"C_MY_SERVICE","operationType":"delete","expectedVersion":"<先前读取的原始版本>","dryRun":true}
+{"kind":"service","name":"C_MY_SERVICE","operationType":"delete","expectedVersion":333,"dryRun":true}
 ```
 
-读取返回实际 `ownedOperations`，与原生 `Serviceopr` 链接分别核查。Service 版本令牌也覆盖实际所属 PSOPERATION 行，关联或所属操作变化会使旧快照失效。服务端在既有固定锁顺序下检查原始版本及空服务条件，再调用原生 ServiceDefn_Manager.DeleteDefn；缺版本428、过期409、非空/不存在/非法参数400。不能在提交前换成新版本以放行旧计划。
+删除 Service 前按原始版本检查，再核对 ownedOperations 及原生 Serviceopr 链接。仍有操作的服务无法删除。向服务添加或移出 Operation 时需提供受影响服务的原始版本。
 
 dry-run 不调用原生删除，CLI 独立核对服务及版本未变；实际删除后独立确认原生不存在，再登记 objectType=79、完整服务名、Delete/Upgrade on/Done off。保存、回读及工程登记是分步阶段，后续失败使用恢复报告确认实际状态，不能盲目重删。删除成功不更新原始计划，重复提交旧计划会被拒绝。
 
 本工具版本的原生管理器会在事务回滚后留下进程内删除缓存。已补专门恢复：原生删除开始后若失败，先回滚定义内容，再推进恢复行的 VERSION 及服务/系统缓存代数，避免缓存继续把已恢复服务视为不存在。逻辑属性、翻译和关联恢复；版本可能前进，必须重新读取/生成计划，不保证失败后令牌不变。正常输入拒绝及成功 dry-run 不执行这一恢复。已验证3次故障注入、60次连续回读及随后正常删除；其他Tools/数据库仍需独立验证。
 
-需同时部署新版 `Utility:NativeAdapter`、`Utility:ManagedVersion`、`MetaData:Write:OperServiceDefn` 和 CLI（object_operations.py、managed_operations.py）。服务版本覆盖范围扩大后，部署前保存的 Service 计划/快照可能409，保留原稿并重新检查后生成新计划。基本20项健康检查不变。
+部署数值协议后，用旧字符串快照打开的改稿应保留并与重新读取的定义对照。
 
 ## 通用规则
 
 以下规则适用于服务、服务操作、菜单、消息目录和门户接口：
 
 ```json
-{"kind":"service","name":"C_MY_SERVICE","operationType":"modify","properties":{"Descr":"新说明"},"expectedVersion":"先前 view 返回的 version","dryRun":true}
+{"kind":"service","name":"C_MY_SERVICE","operationType":"modify","properties":{"Descr":"新说明"},"expectedVersion":333,"dryRun":true}
 ```
 
 - `operationType`：`exists`、`view`、`struct`、`create`、`modify`；空 Service 新增 `delete`，CLI 须先 `plan-delete`。名称为不可改的键；create 不覆盖已有定义，modify 不创建缺失定义。
@@ -122,7 +126,7 @@ PIA 验收入口为 PeopleTools → Integration Broker → Integration Setup →
 
 | 集合 | 完整子键 | 行字段 |
 |---|---|---|
-| Operationuritemplate | URISeq | URISeq、URITemplate、RootResource、Ibtransactionid |
+| Operationuritemplate | URISeq | 两版通用 URISeq、URITemplate。8.60 另可传 RootResource、Ibtransactionid。8.55 传这两个字段即使值为空也会拒绝 |
 | Oprverdfnparm | Parametername | Parametername、Messagename、Messageversion、HTTPStatusCode、ContentType、Queuename、Xfrmname、Outxfrmname |
 | Oprvgenrtgparm | Parametername | Parametername、Routingdefnname |
 | Operationac | Classname | Classname、Packageid、Packageroot、Qualifypath、Methodname=OnRequest |
@@ -142,6 +146,8 @@ python scripts/peoplesoft_api.py service-op set-permission C_MY_POST --permissio
 python scripts/peoplesoft_api.py service-op set-permission C_MY_POST --permission-list MY_PERMISSION --access none --project MY_PROJECT
 python scripts/peoplesoft_api.py service-op validate C_MY_POST --permission-list MY_PERMISSION
 ```
+
+`set-permission --access none` 仅撤销指定 Permission List 与 Operation 的映射。先用 `--dry-run` 核对 `after.exists=false`、`after.access=0`。确认影响范围后才保存。已有权限行会从原生定义移除，包括旧的零值行。映射已不存在时 `changed=false`。该操作保留 Service Operation、角色和用户关联。保存后独立核对授权行、许可权列表版本及关联操作版本。旧服务若仍返回 `exists=true`，原生导出仍可能引用该操作，需先检查配套程序版本。
 
 完整链路可用 `configure-rest`，JSON 须有 operation/version/handler/routing 四节，每节提供 properties/collections；后三节还需 name，routing 可指定 effdt。可附 permissionList。版本名须对应 Defaultversion，路由须对应同一操作和版本。示例：[rest-provider.json](../assets/examples/rest-provider.json)。先建所属 Service 和处理类，调整消息、节点、地址、别名及 Project；不要照抄环境名或新建依赖。先 plan-configure 保存完整原始计划，再 dry-run/提交同一事务，独立回读后登记工程。定义事务失败回滚，工程登记不与定义事务合并。
 
@@ -175,6 +181,6 @@ python scripts/peoplesoft_api.py service wsdl C_MY_SERVICE --operation C_MY_SOAP
 
 SOAP 同步版本必须包含 REQUEST、RESPONSE，可选 Z_FAULT。消息必须已定义且拥有目标版本；WSDL 还要求有效 XML Schema。SOAP 绑定不使用 HTTPStatusCode/ContentType，保持 0/空字符串。Handler 为 ApplicationClass/RQST/OnRequest；版本、Handler、Routing 和权限仍按各自完整键维护。configure-soap 与 configure-rest 共用完整原始计划、服务端单事务及独立回读机制；Project 登记仍在定义提交之后执行。
 
-`service wsdl` 是只读生成，不发布到 WSDL Repository，也不修改全局 Target Location。`--version` 可指定操作版本，省略则使用默认版本；`--secure` 采用服务器安全目标。`--endpoint` 只替换本次结果的 SOAP 地址。`--wsdl-file` 同时写出引用的 XSD，并把 schemaLocation 改为同目录相对文件；不同 Schema 共用相同 namespace 时拒绝歧义导出。JSON 结果包含原生 WSDL 和消息 schemas，可用 `--output` 保存。
+`service wsdl` 是只读生成，不发布到 WSDL Repository，也不修改全局 Target Location。`--version` 可指定操作版本，省略则使用默认版本；`--secure` 采用服务器安全目标。`--endpoint` 只替换本次结果的 SOAP 地址。`--wsdl-file` 同时写出引用的 XSD，并把 schemaLocation 改为同目录相对文件；两版 IB 可能返回空 namespace。此时 CLI 解析各份 XSD 的 targetNamespace 并据此改写同目录引用。相同命名空间的相同内容只写一份，实际 XSD 不同或声明与正文矛盾时拒绝歧义导出。JSON 结果包含原生 WSDL 和消息 schemas，可用 `--output` 保存。
 
 panwx25 / 8.60.10 的专用无业务副作用接口已验证 SOAP 1.1（SOAPAction）和 SOAP 1.2（Content-Type action）请求/响应，使用 WS-Security UsernameToken，并保留原操作的用户验证设置。环境全局 Target Location 为占位值时，导出应明确提供实际 `--endpoint`。运行时 Schema 校验 `Validation=Y` 在本批夹具中出现间歇性 119,40，尚未关闭；已通过的实际调用基线为 `Validation=N`，不能据此声明服务器运行时 XSD 校验验收完成。模板不强制修改已有版本的 Validation 语义。

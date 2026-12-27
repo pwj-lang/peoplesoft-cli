@@ -1,5 +1,7 @@
 # CI、HTML 与 StyleSheet 定义维护
 
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
 `2.0.0-dev.3` 开发范围，在 panwx25 / Oracle / PeopleTools 8.60.10 完成 REST 保存、独立回读、AD 关闭重开及同环境原生文件回导入；自由格式样式通过受控 PIA 页面验收。这些结果不代表正式 2.0 全范围已经完成。
@@ -23,13 +25,13 @@
 
 ## HTML 与 StyleSheet
 
-### 原始版本与冲突处理（2026-10-29）
+### 正文和属性的数据库版本
 
 需要同时部署新版编译后的 OperHtmlDefn、OperStylesheetDefn、NativeAdapter 和 `scripts/content_operations.py`，继续依赖 Utility:DefinitionVersion。已在panwx25 / Oracle / PeopleTools 8.60.10编译部署并通过正式入口真实验证；REST URI、操作和权限不变。旧服务端不能供新CLI绕过版本保护，旧客户端无版本写入会被新服务端拒绝。
 
-`struct/view/exists` 返回 `version=html1:...` / `css1:...` 和 `htmlVersionControl=1` / `stylesheetVersionControl=1`；不存在名称也返回版本。`create/modify` 都须提交最初读取的 `expectedVersion`，缺失/空值返回应用响应428，过期返回409。`expectedState` 仅作为可选附加条件，不能替代版本。版本覆盖原生定义、全部翻译及正文 BLOB 分段、删除标记；CSS 另含样式属性及其子结构。翻译参与冲突检查不代表新增翻译编辑能力。在CRM（HTML/CSS）及SSM（CSS）和父行锁内比较并保存，异常回滚，dry-run不保存。真实并发创建和修改均只允许一方成功，另一方409；隔离故障注入已验证原生保存后异常会回滚正文、属性及版本。
+HTML 使用 PSCONTDEFN.VERSION（CONTTYPE=4，ALTCONTNUM=1），StyleSheet 使用 PSSTYLSHEETDEFN.VERSION。读取返回 htmlVersionControl=2 或 stylesheetVersionControl=2。创建提交 null，修改提交原始数字版本。
 
-不存在名称的版本包含CRM全局代数，用于保守识别创建/删除后又恢复不存在的情况；其他内容定义保存也可能使尚未执行的创建快照失效。此时须重新读取并审查，不能自动刷新版本后重试。
+AD 实测，单改样式表说明会推进样式表头，底层 Content 版本可保持原值。旧窗口再保存正文时，AD 报 SSM (3,1)。
 
 CLI先 `struct` 缓存绑定环境、服务器、节点、账号、类型和名称的结构快照；已有定义另输出 UTF-8 `.html/.css` 工作副本 `cachePath` 和文件旁的 `contentSnapshotPath`。修改下载文件使用其 `.snapshot.json`；任意自有文件使用先前结构缓存或显式 `--snapshot`。创建前同样读取不存在名称。写入不会使用保存前的新读取替换编辑基线，也不会在成功后自动刷新原快照。下一次编辑须重新 `struct`。
 
@@ -66,7 +68,7 @@ StyleSheet 可读取原生类型信息；其他样式类型和父样式关系的
 
 本次 PIA 验收通过 HTML Area 中的 `%StyleSheet(C_AI_V2_CSS1017)` 引用实际 PeopleSoft 样式缓存，浏览器计算颜色为 `rgb(20, 80, 160)`，中文及反斜杠伪元素正确；验收后已移除临时控件，未保存业务数据。该检查中的 HTML 正文从定义读取后复制到常量 HTML Area，不声称验证了 GetHTMLText 动态绑定。
 
-原生 Copy From File 会将文本 LF 规范为 CRLF。本环境 HTML/CSS 正文和 CI 长说明仅出现这一变化；迁移内容核对允许 LF/CRLF 等价，快照令牌仍根据实际正文变化，迁移后应重新读取快照。
+原生 Copy From File 会将文本 LF 规范为 CRLF。本环境 HTML/CSS 正文和 CI 长说明仅出现这一变化；迁移内容核对允许 LF/CRLF 等价，迁移后的编辑使用目标库重新读取的原始数字版本。
 
 ## Component Interface
 
@@ -100,17 +102,22 @@ python scripts/peoplesoft_api.py ci delete-item MY_CI --file D:\work\ci-delete-i
 
 新增映射需提供完整的原生字段及正确滚动定位。服务端检查组件/Market、Record/Field、搜索键所属 Record、组件页面及子页面中的 Record、父集合存在性与集合环；删除集合前先处理其子项。保存使用原生 ValidateDefn 和 SaveNewDefn/UpdateDefn。
 
-### 原始版本与冲突处理（2026-10-29）
+### CI 的数据库版本与保存条件
 
-`struct/view/exists/viewCode` 返回 `version="ci1:..."` 和 `ciVersionControl=1`。不存在名称的 `struct/exists` 也返回版本，创建前必须先读取。版本包含名称、当前语言、原生 CI 定义、Pit 映射、全部翻译行、删除标记和 Methods 原生程序版本；任一部分改变会使原快照失效。翻译行参与冲突检查，不代表开放翻译编辑。
+PANWX25 的 CI 读写接口返回 `ciVersionControl=2`。先读取所要修改的对象，保存时提交该次读取的版本。
 
-所有写入 `create/modify/deleteChild/modifyCode/deleteCode` 必须提交最初读取的 `expectedVersion`。缺失或空字符串返回应用响应 `code=428`，旧版本返回 `code=409`；不是只判断 HTTP 状态。`expectedState` 对 CI 仅保留为可选的额外条件，不能替代 `expectedVersion`；Methods 仍另需原始 `expectedCode`。新服务端拒绝旧客户端的无版本写入，旧服务端也不能供新 CLI 绕过版本保护。
+| 操作 | 读取和保存的条件 |
+|---|---|
+| `struct/view/exists` → `modify/deleteChild` | CI 已存在时，`version` 为该 `BCNAME` 的 `PSBCDEFN.VERSION`。属性和 Pit 映射共用此版本。提交原始数字，通过校验后才执行原生保存。 |
+| `struct/exists` → `create` | 不存在时返回 `exists=false` 并省略 `version`。创建显式传 `expectedVersion: null`。同名 CI 已被抢先创建时返回 409。 |
+| `viewCode` → `modifyCode/deleteCode` | 父 CI 必须存在。已有 Methods 的 `version` 取该程序在 `PSPCMPROG` 的 `PROGSEQ=0` 行。提交原始数字和整段原文 `expectedCode`。成功保存返回新的数据库版本，成功删除后省略 `version`。 |
+| 首次保存 Methods | `viewCode` 返回 `programExists=false`、空正文并省略 `version`。提交显式 `expectedVersion: null` 和 `expectedCode: ""`。同一程序已被抢先创建时返回 409。 |
 
-CLI 的结构缓存、代码旁 `.snapshot.json` 和 `--output` JSON 绑定环境、服务器、节点、账号、CI 名称及结构/Methods 类型。结构写入使用先前 `struct` 的快照；代码修改默认使用输入文件旁的快照，代码删除使用先前 `view-code` 的快照，也可显式 `--snapshot`。缺快照拒绝写入，不能以保存前的新读取代替编辑时的版本。
+缺少 `expectedVersion` 返回业务码 428。旧版本返回 409。字符串、布尔值、负数、带小数部分的数字，以及普通结构修改或删除程序时使用 null，均返回 400。Methods 原文不符或编译失败也返回 400。服务端持 PCM、BCM 及已有父定义行锁完成比较和保存，失败回滚。结构仍可附带 `expectedState`。`--dry-run` 验证后回滚。
 
-发生409时，CLI将最新结构及适用的Methods正文另存为唯一文件，保留原稿和原快照，不自动重试。应人工比较、合并后重新建立编辑基线；保存后发现其他写入也会报告冲突及已完成阶段，不能把重试当作恢复。成功写入后，下一次独立编辑应重新读取。
+PeopleTools 8.60.10 同一账号的两个 AD 会话实测，保存 CI 映射与保存 Methods 可以交叉进行，两处改动均保留。两个窗口改同一个 Methods 时，AD 允许后保存的正文覆盖先前的正文。API 校验编辑时的原始版本，同一基线并发提交仅一次成功，另一次返回 409。
 
-服务端在同一事务的 PCM、BCM 及已有父定义行锁内比较和保存；失败回滚，dry-run不保存、不登记。版本控制用于并发覆盖检测，不提供历史版本库、分支或回滚命令。PANWX25 / Oracle / PeopleTools 8.60.10 已验证真实并发只能一方成功；本轮未新增 AD 界面或跨环境迁移验收。
+CLI 的结构快照和 Methods 快照分别绑定环境、服务器、节点、账号及 CI 名称。结构写入使用先前 `struct` 的快照，代码写入使用 `view-code` 保存的文件旁快照或显式 `--snapshot`。冲突时保留改稿和原快照，并将当前状态另存。人工比较并合并后，方可用新基线提交。尚使用 `ciVersionControl=1` 的环境沿用其配套 `ci1:` 字符串契约，切换服务端后须重新读取并核对原改稿。
 
 ### 自定义方法 PeopleCode
 
@@ -131,3 +138,11 @@ python scripts/peoplesoft_api.py ci delete-code MY_CI --snapshot D:\work\ci-meth
 `delete-code` 真正删除完整 Methods 程序及其中所有自定义函数，保留 CI 定义、标准方法开关和映射。CLI 删除前保存唯一 UTF-8 备份，结果的 `snapshotPath` 指向该文件；删除后核对原生不存在，登记 42 类型 Delete/Upgrade on/Done off。重复删除报不存在；失败后的恢复记录包含备份路径和已完成写入阶段。备份、快照和迁移后的正文均须重新核实，不能盲目重试。
 
 定义维护不会调用自定义业务方法，也不自动扩展 CI 运行权限。代码编译与 AD 展示检查不代表业务方法已通过运行验收；方法执行和业务授权由使用方另行验证。
+
+## CI 属性和普通 HTML 正文
+
+在本地两版中，CI 的 Pit 按 `Seq` 指定要修改的 `ShortComment`，写入后还要核对父集合和属性名。其他未译属性应继续回退。Methods 正文与普通 HTML 正文在中英文会话共享，翻译 CI 属性时不要随带程序改动。
+
+### Methods 写后结果
+
+正式修改和删除通过验证后，CLI 的 beforeProgramExists、beforeCode 保存原始状态，exists、programExists、peoplecode、afterCode 来自程序的独立回读。此处 exists 指 Methods 程序。直接调用写接口时，peoplecode 和 programExists 为保存前内容和状态。请用 viewCode 复核保存结果。预演不提交。

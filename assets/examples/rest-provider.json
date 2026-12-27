@@ -25,9 +25,7 @@
       "Operationuritemplate": [
         {
           "URISeq": 1,
-          "URITemplate": "nothing",
-          "RootResource": "",
-          "Ibtransactionid": ""
+          "URITemplate": "nothing"
         }
       ]
     }

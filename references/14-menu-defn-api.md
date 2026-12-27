@@ -1,5 +1,9 @@
 # 菜单与 ItemSelected 代码
 
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
+2.1.0 中，已测原生 Delete_Mit 仅移除内存成员。项目删除在现有 Menu 版本锁内，经定义写权限检查后以完整 Menu/Bar/Item 键删除原生项目及全部语言行，再用 MenuDefn.UpdateDefn 维护头版本/缓存；独立物理回读确认消失后才清理所属程序。dry-run 不执行这些删除；整份 Menu 删除仍未开放。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
 REST：`AI_OPER_MENU_DEFN.v1/`；Operation：`AI_OPER_MENU_DEFN_POST`；kind=`menu`。通用规则见 [通用规则](12-service-defn-api.md#通用规则)。
@@ -9,6 +13,10 @@ REST：`AI_OPER_MENU_DEFN.v1/`；Operation：`AI_OPER_MENU_DEFN_POST`；kind=`me
 弹出菜单是关联到页面或页面字段的局部操作菜单，用户点击弹出按钮后选择项目，触发该项目的 ItemSelected PeopleCode，例如查看说明或执行字段相关动作。它不是创建后自动出现在门户导航中的菜单。PrePopup 可调整项目的显示、勾选或可用状态。AD 能打开菜单、CLI 能回读并编译 ItemSelected 证明定义可维护；要验收实际弹出和点击效果，还需在明确的测试页面/字段中关联菜单并打开该页面。不能把“未关联业务页面”当作菜单创建失败，也不能把结构验收等同于浏览器实际触发。
 
 参见 [Oracle 弹出菜单显示](https://docs.oracle.com/en/applications/peoplesoft/peopletools/8.63/peoplecode-developer-s-guide/pop-menu-display.html)。
+
+DisplayOnly 是权限列表授权，不是 MenuDefn 的 `Mit` 字段。PANWX25 / PeopleTools 8.60.10 的 `PSMENUITEM` 与 `PSMENUITEMLANG` 均无该列；它存于 `PSAUTHITEM.DISPLAYONLY`，按 `CLASSID`、菜单、栏和项目/页面键关联。`menu struct` 返回的该值来自权限上下文时，不代表菜单定义可写。CLI 在快照读取前检查 `collections.Mit`，发现任何 `DisplayOnly` 键（true 或 false）即本地拒绝；直接 API 也会在任何子项修改前拒绝，不会改写权限记录。
+
+要显式修改权限列表，请在 PIA 打开 **PeopleTools > Security > Permissions & Roles > Permission Lists > Pages > Edit Components > Edit Pages > Display Only**，选择具体 Permission List / CLASSID 和目标组件/页面后再保存。依据：[Oracle PeopleTools 8.60 Security Administration](https://docs.oracle.com/cd/F70250_01/psft/pdf/pt860tsec-b092022.pdf#page=58)。ps-cli 当前没有 PSAUTHITEM 写入 CLI/API；不要把 `DisplayOnly` 放进 `menu modify` 请求。
 
 属性：`MenuLabel`、`MenuGroup`、`MenuOrder`、`GroupOrder`、`Installed`、`GroupSep`、`MenuSep`、`Descr`、`Descrlong`、`LanguageCd`、`ObjectOwnerId`；`Menuname` 不可改。
 
@@ -37,11 +45,11 @@ python scripts/peoplesoft_api.py menu delete-code C_MY_POPUP --bar MAIN --item F
 
 API operationType 为 exists/view/struct/create/modify/deleteChild/viewCode/modifyCode/deleteCode；代码请求提供 BarName、ItemName、peoplecode（普通 JSON 字符串），写入还必须提供原始 expectedVersion 和 expectedCode。Project：Menu=6，Menu PeopleCode=9，四个值依次菜单/栏/项目/ItemSelected。
 
-## 原始版本与冲突处理（2026-10-29）
+## 菜单和程序的原始数据库版本
 
-Menu 的 `create`、`modify`、`deleteChild`、`modifyCode`、`deleteCode` 全部要求读取时的 `expectedVersion`，包括 dry-run。缺少或空版本返回应用码 **428**；版本过期返回 **409**。`expectedState` 不能代替原始版本。版本控制检测并发覆盖，不提供历史版本库。
+菜单、菜单栏和项目按 PSMENUDEFN.VERSION 保存。菜单不存在时可以创建，已有菜单的属性和子项使用原始数字版本。
 
-`struct` / `view` / `exists` / `viewCode` 返回 `menuVersionControl=1`、`beforeVersion` 和 `version`（`menu1:` 前缀）。不存在的名称也能读取 `exists=false` 的结构快照，创建前必须先读。令牌覆盖菜单定义、栏/项目及排序、多语言、原生删除/来源记录和该菜单的所有 PeopleCode 程序版本；任意项目的代码或结构变化都会使整个菜单的旧快照失效。不存在名称的令牌还包含原生菜单全局版本，其他菜单保存后可能需要重新读取不存在名称。
+弹出菜单的 ItemSelected 按菜单、栏、项目、事件的完整键使用 PSPCMPROG.VERSION。删除项目时从结构的 itemCodeVersions 取所删项目程序版本，在 expectedCodeVersions 中按 BarName|ItemName 提交。直接修改或删除代码还需要原文。协议标记为 menuVersionControl=2。
 
 CLI 的 `menu struct` 自动缓存绑定环境、服务器、节点、账号、对象类型与名称的结构快照，输出 `snapshotPath`。结构写入默认使用这份原始快照，也可传 `--snapshot <原始JSON>`；不会在写入前自动换成最新版本。补丁只接受 `properties` / `collections`，不能注入操作、版本或 dryRun。
 
@@ -56,3 +64,9 @@ CLI 的 `menu struct` 自动缓存绑定环境、服务器、节点、账号、�
 [Oracle 的菜单项 PeopleCode 说明](https://docs.oracle.com/cd/E92519_02/pt856pbr3/eng/pt/tpcd/task_AccessingMenuItemPeopleCode-074a15.html)。
 
 2026-10-11 已在测试 Page C_AI_DP1011 的 COUNTRY 字段绑定 C_AI_EXT_POPUP 并实际触发 MAIN/FIRST，NAME 和消息框均显示 POPUP_OK_1011。此验收没有保存业务数据；其他页面仍须按自己的布局和权限核验。
+
+### 标签长度和 ItemSelected 写后结果
+
+BarLabel 上限 10 个字符，ItemLabel、MenuLabel、Descr 上限 30。CLI 在读取写入快照前检查。两版本机对 10 个汉字的栏名预演均通过。
+
+正式写入并验证后的 `modify-code` 和 `delete-code` 以 beforeProgramExists、beforeCode 表示原始状态，以 exists、programExists、peoplecode、afterCode 表示独立回读的程序状态。直接调用原生写接口时，peoplecode 与 programExists 是原始值，写后请用 viewCode 核对。预演不保存。

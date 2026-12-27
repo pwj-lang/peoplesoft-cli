@@ -4,9 +4,11 @@
 
 通过 Integration Broker REST 接口查看、创建和修改 PeopleSoft SQL 定义。
 
-## 原始版本与冲突处理（2026-10-29）
+## SQL 定义版本与保存条件
 
-SQLType=0 的 create、modify 必须携带原始 `expectedVersion`。view 对已存在和不存在名称都返回 `exists`、`version`（`sql1:` 前缀）和 `sqlVersionControl=1`；创建前也先读取不存在名称。版本覆盖定义头、所有 Market/DBType/EffDt/SeqNum 正文段、描述、翻译、哈希和删除标记。SRM 与父行锁内比较并保存；缺少/空版本返回428，旧版本返回409，失败回滚。读取过程中发生修改也返回409，需重新读取。
+PANWX25 使用 `sqlVersionControl=2`。已有独立 SQL 的 `view` 返回 `PSSQLDEFN` 中该 `SQLID`、`SQLTYPE=0` 行的数字 `VERSION`。各 Statement 用 Market、DBType、生效日定位，保存共用 SQL 定义版本。PeopleTools 8.60.10 实测，另一个会话保存 1900 年语句后，从旧 AD 窗口保存 2020 年语句收到 SRM (3,2)，两条数据库正文均保持在冲突前的值。
+
+创建前先读目标，不存在时返回 `exists=false` 并省略 `version`。创建提交显式 `expectedVersion: null`，修改提交最初读取的数字。缺字段返回 428，旧版本或被抢先创建返回 409，类型错误或修改时传 null 返回 400。SRM 与父行锁覆盖比较和保存，失败回滚。旧环境仍可使用配套的 `sqlVersionControl=1` 与 `sql1:` 字符串。
 
 CLI 保存完整结构快照，下载的每个 `.sql` 旁保存 `.snapshot.json`，绑定环境、服务器、节点、账号、SQL 名称和精确 Statement 键。带正文文件修改时默认使用该文件旁的快照；显式 `--snapshot` 可选先前结构或对应正文快照。缺快照拒绝写入，不能使用保存前的新读取替换基线。409 时另存最新结构及正文，保留原稿和原快照且不自动重试。
 
@@ -21,7 +23,7 @@ python scripts/peoplesoft_api.py sql modify MY_SQL --sqltext-file <下载的.sql
 
 `--descr` 修改目标 Statement 描述，`--comment-file` 修改注释。创建和修改成功后独立回读完整 Statement 集合、正文及描述，原快照不自动推进；下一次编辑重新读取。`--dry-run` 在原生保存校验后回滚，不登记工程；此参数仅适用于定义维护，sql exec/run/write 会拒绝，不能用于数据执行。SQL 定义命令沿用手工 `project insert-item` 登记方式，先读取 Project 原始快照。
 
-直接请求的示例需在 create/modify 中增加 `"expectedVersion":"<view 返回的原始 version>"`；可传 `dryRun:true`。成功写响应增加 `beforeVersion`、`version`、`sqlVersionControl`、`dryRun`。dry-run 响应的 version 描述回滚前的拟保存状态，不能作为后续写入基线。版本控制用于并发覆盖检测，不提供历史版本库。需配套新版编译后的 OperSqlDefn、Utility:DefinitionVersion 与 `scripts/sql_project_operations.py`；REST URI及权限不变。
+直接请求创建时增加 `"expectedVersion":null`，修改时增加 `"expectedVersion":769` 等实际读到的数字。成功响应返回已存在的 `beforeVersion` 和已保存的 `version`。`dryRun:true` 返回拟保存语句及原始数据库版本；预演新建时省略版本并返回 `exists=false`。服务端依赖两侧的 OperSqlDefn 和 Utility:DefinitionVersion，CLI 使用 `scripts/sql_project_operations.py`。
 
 执行数据查询使用 [sql exec/run](10-sql-exec-api.md)，单条 DML 使用单独授权的 sql write。本接口维护 SQL 定义，不授予数据执行权限；sql run 首期只读，按当前数据库与 as-of date 原生选择正文后校验。
 
@@ -35,9 +37,9 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_SQL_DEFN.v1/
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `sqlId` | string | **是** | SQL 对象的唯一标识。可通过 SearchDefinition（definitionType=65）获取 |
+| `sqlId` | string | **是** | SQL 对象的唯一标识。可通过 SearchDefinition（definitionType=30）获取 |
 | `operationType` | string | 否 | 操作类型，默认为 `"view"`。可选值：`"view"`、`"create"`、`"modify"` |
-| `expectedVersion` | string | 写入必填 | 先前 view 的原始 version；创建使用不存在状态的令牌 |
+| `expectedVersion` | integer 或 null | 写入必填 | 本 SQL 定义的原始数字版本，首次创建显式传 null |
 | `dryRun` | boolean | 否 | 默认false；定义写入执行校验后回滚 |
 
 > 注意：此接口目前仅支持 SQL 类型 0（普通手工创建的 SQL 对象）。sqlType 由后端硬编码，不需要传。
@@ -124,7 +126,7 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_SQL_DEFN.v1/
 - **create / modify 传入**：`sqlText` 和 `comment` 需 **JSON 转义**后传输，后端通过 `UnEscapeJSON` 自动解码
 - **view 返回**：`sqlText` 和 `comment` 为 **JSON 转义**（CLOB 类型，特殊字符需转义）
 - `descr` 为明文（VARCHAR 类型，无特殊字符风险）
-- 后端会对 sqlText 做 `\s+` → 单空格 的空白规范化处理（create 和 modify 均适用）
+- 当 view 返回 `preservesSqlText=true`，创建和修改都保留解码后的 SQL 正文，包括字面量中的连续空格和行注释的换行。旧服务端会压缩空白，CLI 按回读时的能力标志核对。
 
 ## 完整示例
 
@@ -170,3 +172,9 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_SQL_DEFN.v1/
 输入 `""`、`DEFAULT`、`32` 均定位默认 Statement；ORACLE、2、50 均定位 Oracle 专用 Statement，不能用于默认行。其余兼容输入为 DB2/1/49、INFORMIX/3/51、DB2UNIX/4/52、TIMESTEN/5/53、SYBASE/6/54、MICROSOFT/7/55；CLI 还接受 SQLSERVER。未知值会报错。
 
 modify 找不到完整 market/dbType/effdt 时返回错误，不再更新时间或假报成功。先 view 再按实际行定位。CLI 的 sql modify --sqltext-file 会自动回读并核对目标行和正文；仅修改描述/注释或直接调用 REST 时仍需自行回读。
+
+修订后的 create、modify 预演返回事务内原生读取的 statements，调用方可在回滚前核对 SQL 和说明。下一次保存仍须使用独立 view 的版本。
+
+## 单个变体的多语言说明
+
+本地 8.55 和 8.60 已核 `SQLTYPE=0`。每次明确选择 market、dbType 和 effdt。`descr`、`comment` 随登录语言保存，省略保留，传空串清空该列。正文共用，翻译时不要随请求附上别的变体的正文。切换语言后重新取快照。修订后的写类只保留目标变体的新增译文，不再给其他未译语句固化回退值。旧工程需先核对安装清单。

@@ -3,12 +3,29 @@ import hashlib
 import json
 import time
 from pathlib import Path
+import edit_snapshots as snapshots
 
-from definition_operations import _context, _path, _save, _save_text, _register
+from definition_operations import snapshot_version, _context, _path, _save, _save_text, _register
 
 ENDPOINT = 'AI_OPER_MENU_DEFN.v1/'
 WRITES = {'create': 'create', 'modify': 'modify', 'delete-item': 'deleteChild',
           'modify-code': 'modifyCode', 'delete-code': 'deleteCode'}
+
+
+def _validate_label_lengths(api, patch):
+    def check(row, field, limit, key):
+        value = row.get(field)
+        if isinstance(value, str) and len(value) > limit:
+            raise api.PSAPIError(f'{key}.{field} 最多 {limit} 个字符，实际 {len(value)} 个。尚未写入。')
+
+    props = patch.get('properties') or {}
+    if isinstance(props, dict):
+        for field in ('MenuLabel', 'Descr'):
+            check(props, field, 30, 'properties')
+    for i, row in enumerate((patch.get('collections') or {}).get('Mit') or []):
+        if isinstance(row, dict):
+            check(row, 'BarLabel', 10, f'Mit[{i}]')
+            check(row, 'ItemLabel', 30, f'Mit[{i}]')
 
 
 def _keys(args):
@@ -28,19 +45,17 @@ def _read(api, args, code=False):
 
 
 def _require_version(api, data):
-    if (data.get('menuVersionControl') != 1 or not isinstance(data.get('version'), str)
-            or not data['version'].startswith('menu1:')):
-        raise api.PSAPIError('服务端缺少 Menu 版本保护；部署配套处理类并重新读取，未写入。')
+    snapshot_version(api, data, 'menuVersionControl', 'menu1:')
 
 
 def _snapshot(api, args, code):
     path = (Path(args.snapshot).resolve() if args.snapshot else
             Path(str(Path(args.file).resolve()) + '.snapshot.json') if code and args.file else
-            _code_index(api, args) if code else _path(api, 'menu', args.name))
+            snapshots.resolve(api, _code_index(api, args)) if code else _path(api, 'menu', args.name))
     if not path.is_file():
         raise api.PSAPIError('缺少 Menu 原始快照：先 menu struct/view-code，或使用 --snapshot。')
     try:
-        data = json.loads(path.read_text('utf-8-sig'))
+        data = snapshots.read(api, path, args.file if code else None)
     except (ValueError, OSError) as exc:
         raise api.PSAPIError(f'无法读取 Menu 快照：{path}') from exc
     if not isinstance(data, dict) or any(data.get(k) != v for k, v in _context(api, 'menu', args.name).items()):
@@ -66,6 +81,9 @@ def _conflict(api, args, error, code):
             data = _read(api, args, True)
             paths.extend(map(str, _save_text(api, 'menu', args.name, data, 'code',
                 data.get('peoplecode') or '', prefix, **_keys(args))))
+            if args.op == 'modify-code':
+                from edit_merge import compare_file
+                paths.append(compare_file(api, args.file, _snapshot(api, args, True), data))
     except Exception as exc:
         paths.append('最新状态读取失败：' + str(exc))
     raise api.PSAPIError(str(error), code=409,
@@ -85,7 +103,7 @@ def _preflight(api, args, original, code):
     # Compare the parent before resolving a program whose item may have been deleted.
     before = _read(api, args)
     _require_version(api, before)
-    if before['version'] != original['version']:
+    if (not code or before.get('menuVersionControl') != 2) and before.get('version') != original.get('version'):
         _conflict(api, args, api.PSAPIError('Menu 已在原始快照之后被修改。', code=409), code)
     if code:
         try:
@@ -95,11 +113,11 @@ def _preflight(api, args, original, code):
                 latest = _read(api, args)
             except api.PSAPIError:
                 raise exc
-            if exc.code == 409 or latest.get('version') != original['version']:
+            if exc.code == 409 or not latest.get('exists') or (latest.get('menuVersionControl') != 2 and latest.get('version') != original.get('version')):
                 _conflict(api, args, api.PSAPIError('Menu 在代码读取期间被修改。', code=409), True)
             raise
         _require_version(api, before)
-        if before['version'] != original['version']:
+        if before.get('version') != original.get('version'):
             _conflict(api, args, api.PSAPIError('Menu 在代码读取期间被修改。', code=409), True)
     return before
 
@@ -118,7 +136,7 @@ def handle(api, args):
             result = dict(data, **_context(api, 'menu', args.name), artifactKind='structure', snapshotPath=str(path))
         elif code:
             file, sidecar = _save_text(api, 'menu', args.name, data, 'code', data.get('peoplecode') or '', **_keys(args))
-            _save(api, 'menu', args.name, data, _code_index(api, args), 'code', **_keys(args))
+            _save(api, 'menu', args.name, data, _code_index(api, args), 'code', indexed=True, **_keys(args))
             result = dict(data, **_context(api, 'menu', args.name), artifactKind='code',
                           cachePath=str(file), snapshotPath=str(sidecar))
         else:
@@ -127,16 +145,21 @@ def handle(api, args):
         return result
     if args.op not in WRITES:
         raise api.PSAPIError('Unsupported Menu command.')
+    patch = ops._patch(api, args) if not code else {}
+    if not code:
+        _validate_label_lengths(api, patch)
+        rows = (patch.get('collections') or {}).get('Mit') or []
+        if any(isinstance(row, dict) and 'DisplayOnly' in row for row in rows):
+            raise api.PSAPIError('DisplayOnly is permission-list access stored in PSAUTHITEM, not a MenuDefn property. menu modify cannot change it; use permission-list administration for an explicit CLASSID and menu item.')
     original = _snapshot(api, args, code)
     project, _ = ops._project(api, args)
     before = _preflight(api, args, original, code)
     if args.op == 'create' and before.get('exists'):
         raise api.PSAPIError('Menu 已存在；尚未创建。')
-    patch = ops._patch(api, args) if not code else {}
     if not code and args.op != 'create' and not patch:
         raise api.PSAPIError('未提供 properties/collections 补丁。')
     payload = dict(kind='menu', name=args.name, operationType=WRITES[args.op],
-                   expectedVersion=original['version'], dryRun=args.dry_run, **patch)
+                   expectedVersion=original.get('version'), dryRun=args.dry_run, **patch)
     if code:
         payload.update(BarName=args.bar, ItemName=args.item, expectedCode=original['peoplecode'])
         if args.op == 'modify-code':
@@ -148,9 +171,16 @@ def handle(api, args):
         elif not original['programExists']:
             raise api.PSAPIError('原始快照中 ItemSelected 程序不存在。')
     item_code = None
+    if args.op == 'delete-item' and original.get('menuVersionControl') == 2:
+        versions = original.get('itemCodeVersions')
+        if not isinstance(versions, dict):
+            raise api.PSAPIError('菜单快照缺少各 ItemSelected 程序版本。')
+        item_key = f'{args.bar}|{args.item}'
+        payload['expectedCodeVersions'] = {item_key: versions[item_key]} if item_key in versions else {}
     if args.op == 'delete-item' and before.get('Menutype') == 1:
         item_code = _read(api, args, True)
-        if item_code['version'] != original['version']:
+        expected = versions.get(item_key) if original.get('menuVersionControl') == 2 else original.get('version')
+        if item_code.get('version') != expected:
             _conflict(api, args, api.PSAPIError('Menu 在删除计划读取期间被修改。', code=409), False)
     backup = None
     if not args.dry_run and (args.op == 'delete-code' or item_code and item_code.get('programExists')):
@@ -172,6 +202,7 @@ def handle(api, args):
             elif (not after.get('programExists') or
                   api._peoplecode_signature(after['peoplecode']) != api._peoplecode_signature(payload['peoplecode'])):
                 raise api.PSAPIError('ItemSelected 正文独立回读不符。')
+            ops._verified_code_state(result, before, after)
             item = dict(result['projectItem'], deleted=args.op == 'delete-code')
             _register(api, project, [item])
         else:

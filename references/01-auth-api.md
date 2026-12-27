@@ -17,7 +17,7 @@ panwx25 已把原 `C_META_DATA_SERVICE` 拆为两个 REST Service；原服务为
 
 16 类原混合定义入口各新增一个 `AI_READ_*_POST` 操作；原 `AI_OPER_*_POST` 名称和 URI 保留为专用写入口。其他已有只读操作移动到 Read 服务；`AI_EXEC_SQL_WRITE_POST` 移动到 Write 服务，仍默认不授权，不能因需要定义写权限就执行该服务的“完全访问（全部）”。panwx25 的既有 `C_MCP` 定义权限保留，新增相应查询权限；其 SQL DML access=0 保持不变。
 
-每个分离入口按精确 `operationType` 白名单分派：Read 拒绝写入及写入 dry-run，Write 拒绝定义查询，未知操作也拒绝。拒绝返回 JSON code=403，发生在共享引擎之前。入口还在每次调用按 PS_TOKEN 当前用户核对该操作的实际 Full 权限，撤权不依赖 IB 缓存刷新。`Utility:MetadataAccess` 为公共校验，`Utility:CoreOper*` 为共享内部实现，未作为 Handler 绑定；原来的根级混合 Handler 已删除。原 `expectedVersion`、428/409、事务和写后回读契约保留。
+每个分离入口按精确 `operationType` 白名单分派：Read 拒绝写入及写入 dry-run，Write 拒绝定义查询，未知操作也拒绝。拒绝返回 JSON code=403，发生在执行定义动作之前。入口还在每次调用按 PS_TOKEN 当前用户核对该操作的实际 Full 权限，撤权不依赖 IB 缓存刷新。当前共享工程由 `Utility:MetadataAccess` 完成公共校验，各定义的 `MetaData:Read` 和 `MetaData:Write` 类执行实际动作。保存需携带编辑单位的数据库数字版本。[版本条件](native-definition-versions.md)
 
 | 定义 | Read Service Operation | 读取 URI | Write Service Operation | 写入 URI |
 |---|---|---|---|---|
@@ -48,9 +48,9 @@ python scripts/peoplesoft_api.py env layout split
 python scripts/peoplesoft_api.py healthcheck --refresh
 ```
 
-`env layout` 查看当前环境的 `metadata_api_layout`；`env layout legacy` 用于尚未迁移的旧环境。未配置的已有环境默认 legacy，只有 panwx25 已切换 split。split 不会在 Read 接口未部署、403 或网络错误时回退旧混合入口。基本 healthcheck 仅验证认证与20个读取操作，因此只读账号可以通过；它不声称写权限可用。
+`env layout` 查看当前环境的 `metadata_api_layout`；`env layout legacy` 用于尚未迁移的旧环境。未配置的已有环境默认 legacy。使用 2.1.0 原生工程的环境应选择 split。split 不会在 Read 接口未部署、403 或网络错误时回退旧混合入口。基本 healthcheck 仅验证认证与20个读取操作，因此只读账号可以通过；它不声称写权限可用。
 
-升级要同时导入完整新编译工程、迁移旧入口及核对目标许可权，然后切换 CLI 布局。原生工程含旧类/服务的 Delete 迁移键；不要只更新脚本或只移动 Service。2.0.1 历史发行包不含预置许可权；新的安全交付包含工具专用许可权及角色，Agent 按 [安装发现流程](install-discovery.md#预置许可权和角色) 导入并核对，用户只分配对应角色。不能仅凭操作迁移就断言用户已授权。历史安装/验收段落中的“URI/权限不变”仅描述当时的版本保护更新，不适用于本次拆分。
+升级要同时导入完整新编译工程、迁移旧入口及核对目标许可权，然后切换 CLI 布局。原生工程含旧类/服务的 Delete 迁移键；不要只更新脚本或只移动 Service。2.0.1 历史发行包不含预置许可权；新的安全交付包含工具专用许可权及角色，按[安装说明](install-discovery.md#预置许可权和角色)核对导入结果。外部接入方需自行创建缺失的角色并关联对应许可权列表。不能仅凭操作迁移就断言用户已授权。历史安装/验收段落中的“URI/权限不变”仅描述当时的版本保护更新，不适用于本次拆分。
 
 panwx25 读写拆分当轮验收（历史基线）：320项直接API/CLI路由检查、真实Field CRUD及版本/撤权恢复；Postman 119请求/202断言；20项读取健康检查。完整原生工程277迁移条目、270实例、74程序、71必需类，已核对51个新类的源码和编译内容，恢复203项导出标记。未新增AD/PIA界面或跨环境回导验收。
 
@@ -65,6 +65,25 @@ Service 删除增补需同时安装新版 NativeAdapter、ManagedVersion、MetaD
 ## 公共调用规则
 
 CLI 负责环境、PS_TOKEN 和文本编码。直接调用 REST 时使用 `Content-Type: application/json`、`PS_TOKEN`；节点默认固定使用 `PSFT_HR`，普通安装无需查询或确认，仅已有自定义配置或用户明确指定时覆盖。通常返回 `code/message/data`，`code=0` 表示请求成功，实际写入还须独立回读。各接口的正文编码及特殊返回结构见对应文档。所有子命令支持 `--timeout <秒>` 限制单个 API 请求的超时（默认不限；网关无响应时使用）。
+
+## 服务端能力
+
+```powershell
+python scripts/peoplesoft_api.py capabilities
+python scripts/peoplesoft_api.py capabilities --json
+```
+
+复用只读操作 `AI_LIST_DEFN_POST`，向 `AI_LIST_DEFN.v1/` 仅传 `{"kind":"capabilities"}`。无需新增路由。预检认证和 20 项基础读取通过后也会显示能力，能力不计入基础探测数。每次查询读取当前环境，不沿用上一次结果。
+
+协议 `capabilityVersion=1` 在 `capabilities` 下分组。布尔值 true 表示支持，false 表示明确不支持。`unavailable` 列出绑定不符或尚无声明的组，缺项均按未知处理。服务端能力不能推断账号写权限，也不能替代原始版本快照。
+
+| 分组 | 字段及含义 |
+|---|---|
+| record | `alterValues` 显式回填，`alterRecoveryVersion` 切表恢复协议版本，`optTrigDefault` 新建省略优化触发器时默认 N，`optionalFieldProperty` 新建字段可省略属性数组，`optionalFields` 修改可省略字段数组 |
+| page | `controlPropertyVersion` 写端支持的最高增量控件属性版本 |
+| portal | `crefGroupletDefaults` 内容参考的磁贴默认值，`crefVisibility` 显式导航可见性 |
+
+仅明确返回 400 和 `Unsupported list kind` 的旧版接口进入兼容模式，CLI 的 JSON 输出中协议版本为 null。权限错误、超时、协议不兼容和矛盾声明都不会触发旧版回退。显式回填无法确认支持时停止。预检的能力提示独立于基础接口状态。
 
 ## 安装
 
@@ -120,13 +139,22 @@ python scripts/peoplesoft_api.py env init <环境名> --url <PIA地址> --userna
 
 默认配置为 `%USERPROFILE%\.peoplesoft\config.json`；PEOPLESOFT_CONFIG 可指定其他路径。认证失败先核对当前环境、PIA 地址、用户和密码，再刷新 Token，不绕过认证直连数据库。
 
-直接接口为 `GET {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/<节点>/PSTOKEN.v1/`。请求头 Authorization 使用 Basic 编码的 username:password，可选 LanguageCd（ZHS/ENG）；编码后的凭据同样不得展示。成功 data 包含 psToken、userid、description、language。服务端有效期以单点登录配置为准；本工具缓存 11 小时，授权变化后使用 --refresh。
+本地会话按环境分别缓存，缓存有效期 11 小时。授权变化后使用 `auth --refresh`。服务端有效期取决于单点登录配置。
 
-**LanguageCd 在传输层区分大小写**：Handler 用 `IBConnectorInfo` 的连接器属性名与字面量 `LanguageCd` 比对，IB 只在 HTTP 头逐字写成 `LanguageCd` 时才把它映射进去。写成 `Languagecd`/`LANGUAGECD`/`languagecd` 不会报错，而是被当成没有指定语言、照常返回登录成功。`urllib` 的两条入口都会把键名规格化——`Request(headers={...})` 走 `add_header()`、`add_unredirected_header()` 也各自执行 `key.capitalize()`，都无法发出 `LanguageCd`；要验证「不支持的语言」分支只能用 `http.client` 的 `putheader()` 或裸 socket（panwx25 实测：`putheader`/裸 socket 写 `LanguageCd` → code=1「不支持的语言：ZZZ」，`urllib` 两条入口与任何其他拼写 → code=0 success）。这是 IB 行为，与本包的迁移无关；换语言前先按精确拼写发一次失败用例确认链路。
+```powershell
+python scripts/peoplesoft_api.py auth --language ZHS
+python scripts/peoplesoft_api.py auth --language ENG
+python scripts/peoplesoft_api.py auth --language DEFAULT
+```
+
+- 指定三位语言代码会立即重新登录，自动转为大写。CLI 用 `http.client` 直连配置的登录地址，保留 `LanguageCd` 的精确拼写，并在 `PSTOKEN.v1/` 后附加同名同值的查询参数。指定语言的请求不跟随重定向，也不经环境代理。查询串只传语言，凭据和会话信息不得放入 URL。
+- 本地 8.55 实测未将自定义头传给处理类，仅靠请求头会使用默认语言。新版处理类从 `GetURIResource()` 补读实际查询参数。8.60 可见的请求头按名称忽略大小写。两处都可见且冲突、查询参数为空或重复、语言未安装、切换失败时均拒绝登录。若头被网关丢弃，服务端只能校验查询参数。
+- 登录响应中的 `data.language` 必须与显式请求一致，未确认时 CLI 不覆盖原缓存。复用、强制刷新和过期续期沿用缓存中的选择。清除缓存或使用 `DEFAULT` 可清除偏好，后者立即以账号默认语言重新登录。没有偏好时沿用原登录方式。
+- 直接调用时先在本地分别请求 `ENG`、`ZHS` 并核对响应及同一会话下消息目录的 `language`。`baseLanguage` 表示数据库基准语言。再用未安装的三位代码验证拒绝分支。旧处理类可能忽略参数，单看登录成功无法判断是否切换。
 
 ## 授权
 
-首次安装在已有部署权限的前提下导入预置 `C_PSCLI_READ` / `C_PSCLI_WRITE` 许可权及同名角色；这只交付定义，不会给当前用户名授权。Agent 仅提醒用户或管理员自行分配所需角色，完成后再验证，不根据填写文件选择或分配角色。历史包未包含或缺部署权限时如实说明并提醒管理员处理。已有同名定义先比较，不能覆盖业务定制或成员。下面仅作为安全管理员修复缺项的原生路径参考，常规安装不自动执行。不默认选 PTPT1000；已有授权沿用。
+首次安装在已有部署权限的前提下导入预置 `C_PSCLI_READ` / `C_PSCLI_WRITE` 许可权及同名角色；这只交付定义，不会给当前用户名授权。若目标系统未复制角色，由接入方管理员[手工创建缺失的角色](install-discovery.md#预置许可权和角色)，关联同名许可权列表，再按需分配给接口账号并验证。安装流程不根据填写文件选择或分配角色。历史包未包含或缺部署权限时如实说明并提醒管理员处理。已有同名定义先比较，不能覆盖业务定制或成员。下面仅作为安全管理员修复缺项的原生路径参考，常规安装不自动执行。不默认选 PTPT1000；已有授权沿用。
 
 1. 打开 **PeopleTools → 安全性 → 许可权与角色 → 许可权列表**，搜索并打开指定列表。
 2. 切换 **Web 服务** 页签。按所需权限选入 `C_META_DATA_READ`，需要定义写入时再选入 `C_META_DATA_WRITE`；分别编辑所需操作。
@@ -171,24 +199,17 @@ PSTOKEN_GET 与全部 20 个必需操作均为 PASS 才报告基本安装成功�
 
 ## JSON 兼容层（2026-10-30）
 
-`C_META_DATA_PKG` 的请求、响应、工具类及令牌入口都使用 `C_JSON_API` 的接口类型。统一工程仍叫 `C_META_DATA_PKG`，包含JSON根包、六个接口、Factory、Scalar、三个运行后端；旧Core名称的转发类保留在独立C_JSON_API工程，不随核心工程交付；不要只导入元数据根包而漏掉JSON依赖。`PSTOKEN_GET` 的Handler现为 `C_COMMONS_PKG:Login:Login`（子包 `C_COMMONS_PKG:Login`），原URI、认证方式和权限保持。
+当前核心工程使用 `C_JSON_API:Core:JSONFactory`。调用方通过 Core 包和根包接口读写对象及数组。安装时保留完整 `C_JSON_API` 依赖和 `C_COMMONS_PKG:Login:Login`，不要单独复制 Metadata 根包。历史工程中的根级 Factory、JsonUtil 和 NativeApi:JSONStorage 不属于当前运行依赖。
 
-| Factory.DefaultBackend | 行为与依赖 |
+| 后端 | 选择与依赖 |
 |---|---|
-| `AUTO`（默认） | 目标编译版本低于8.55.11选CustomApi；从8.55.11起选NativeApi |
-| `CustomApi` | PeopleCode解析及输出，不需要原生JSON类或org.json；通用值类型识别使用PeopleTools自带Java桥及JDK标准类 |
-| `NativeApi` | 内置JSON解析和输出；原生引用集中在带版本编译指令的NativeApi:JSONStorage |
-| `JavaApi` | org.json的JSONTokener/JSONStringer；应用服务器须已加载兼容目标JVM的org.json jar |
+| `CustomApi` | AUTO 在目标编译版本低于 8.55.11 时使用。由 PeopleCode 解析和输出，显式 null 为值节点，缺席属性保持缺席 |
+| `NativeApi` | AUTO 在目标编译版本达到 8.55.11 时使用。旧补丁上以条件编译隔离对象和数组的 GetAsString，以及数组的 GetType |
+| `JavaApi` | 显式配置选项，取决于目标 JVM 和部署的 org.json。当前默认分支不要求另行安装该库 |
 
-本兼容层沿用项目此前记录，以8.55.11作为默认后端切换门槛，8.55.00–8.55.10默认CustomApi；这不是整个工具的最低支持版本。选择依据为目标编译环境的 `#ToolsRel`，不引用旧版可能没有的 `%ToolsRelease`。不能由 PSSTATUS 仅显示8.55推断实际补丁或分支；不要求用户提供补丁号才能继续原生检查。版本指令语法见[Oracle说明](https://docs.oracle.com/cd/F30998_01/pt858pbr2/eng/pt/tpcl/langref_DirectivePeopleCodeFunctionsAndConstructs.html)。
+8.55.11 是当前工程沿用的切换策略。实测范围为本地 8.55.03 和 8.60.10，未确认每个原生方法的首次交付补丁。导入后应在目标编译含指令的程序并编译整个工程。检查详细编译日志每个 Compile summary，确认没有错误或警告，并用实际请求验证登录、嵌套对象、显式 null、数字版本和冲突拒绝。主命令返回 0 仍可能有单类错误。
 
-安装者可在 `C_JSON_API:Factory` 修改唯一配置常量 `DefaultBackend`，编译保存后新请求使用指定实现。配置JavaApi前先用一个Factory实例调用 `SetBackend("JavaApi")` 并运行解析/构建检查；缺类或jar时明确失败，不自动换实现。jar必须与应用服务器JVM兼容，修改classpath后按该环境规程重启相关domain。切换后重新获取编辑快照。
-
-原生工程由8.60.10实际编译导出。部署旧版时使用目标版本客户端导入并重新编译工程，使Factory和NativeApi:JSONStorage的条件分支针对目标版本生效；不要手改XML版本号或沿用8.60编译内容伪装成旧版包。仍须逐项验证目标系统的 `%metadata` 类、记录列和其他PeopleTools差异。
-
-**实测范围**：panwx25 / Oracle / PeopleTools8.60.10，三种后端各20个读取操作、令牌刷新、PeopleCode精确回读及409拒绝；另147项JSON断言。未在8.54/8.55实机验证。NativeApi沿用原生浮点精度限制；需大整数/高精度文本往返时选CustomApi或通过目标org.json版本验证的JavaApi。日期/时间以字符串输出；自研严格校验目前拒绝NUL转义，解析深度上限64。接口名称对齐[Oracle 8.57 JSON类文档](https://docs.oracle.com/cd/F28299_01/pt857pbr3/eng/pt/tpcr/langref_JsonArrayClassMethods.html)。
-
-依赖 `C_COMMONS_PKG:CommonUtil` 的Unicode反转义也已改用兼容接口，公开方法和旧请求字段编码保持；15次跨后端代码往返验证了Unicode、路径、转义、引号及原占位词。完整工程检查强制动态选择所需的全部JSON类存在，并拒绝带版本指令的NativeApi存储类以外的原生JSON依赖。
+本次 8.55 AD 处理 309 个成员，另有 12 条消息与 2 个角色未由文件复制。用现有系统 CI 按目标基准语言分别核对消息和翻译，单独核对角色、许可权和用户分配。不要通过设置 Done 掩盖未复制项。见[兼容记录](peopletools-compatibility.md)。
 
 ## 门户包解耦（2026-10-30）
 
@@ -204,7 +225,7 @@ PSTOKEN_GET 与全部 20 个必需操作均为 PASS 才报告基本安装成功�
 
 panwx25 已删除 `C_PORTAL_PKG:Interfaces:Login`、`C_PORTAL_PKG:Util:CommonUtil`、`C_PORTAL_PKG:Util:HttpUtil`、`C_PORTAL_PKG:Util:HttpTest`、`C_PORTAL_PKG:Util:JSONObject` 及 MetaData 旧副本 `C_META_DATA_PKG:MetaData:Read:Login`、`C_META_DATA_PKG:Utility:JsonUtil`。前五个的 Delete 迁移标记在辅助工程 `C_PORTAL_MOVE_261030`（5 条 58/Delete + 2 条父包 57/Copy + `C_DEMO:SonClass`），MetaData 旧副本的 Delete 标记留在 `C_META_DATA_PKG`。父包节点不能省：删除响应的 57/Copy 让目标端的包定义把已删类从类清单里去掉，只发 58/Delete 会在目标留下指向不存在程序的类条目；该工程已用原生 Copy To File 导出核对，5 条 Delete 与 2 条包节点都在清单里。迁移顺序是：先导统一工程，再导 `C_PORTAL_MOVE_261030`，最后把 `PSTOKEN_GET` Handler 切到 `C_COMMONS_PKG:Login:Login`；原生的绑定键是 `Classname`，`Packageid`/`Packageroot`/`Qualifypath` 必须一起改，只改其中一部分会让 Handler 指向不存在的类。
 
-工程登记要覆盖父包：直接登记类只写 58 条目，`C_COMMONS_PKG` 根、`C_COMMONS_PKG:HttpClient`、`C_COMMONS_PKG:Login`、`C_JSON_API` 根须分别登记 57。`C_DEMO:SonClass` 原先继承 `C_PORTAL_PKG:Util:HttpTest`，已改为直接 `implements PS_PT:Integration:IRequestHandler`，去掉空父构造器，`OnRequest` 仍返回空 Message。
+直接登记类只写类型 58。当前在线核心使用 `C_COMMONS_PKG:HttpServer:ServerUtil`，须分别登记类型 57 的根包及 `HttpServer`、`Login` 等实际父包。上表的 `HttpClient:HttpUtil` 为历史迁移位置，当前核心已无引用，无需加入。
 
 ## 公共Java反射工具
 
@@ -225,13 +246,13 @@ panwx25复验三后端各20项接口、147项JSON及45项日期断言。新增82
 
 ## 原生导出
 
-四类定义版本保护须同时安装编译后的 Utility:ManagedVersion、CatalogLanguageAdapter、MetaData:OperServiceDefn、OperServiceOperation、OperMessageCatalog、OperPortalRegistry，以及新版CLI（scripts/managed_operations.py、object_operations.py）。URI和原权限不变；旧客户端无expectedVersion写入会拒绝。需更新完整原生工程和父包清单，不能仅替换XML正文。配置/删除需按[原始计划工作流](12-service-defn-api.md#原始版本保护2026-10-29)重新生成快照；基本healthcheck不能单独证明并发语义。
+四类定义版本保护须同时安装编译后的 Utility:ManagedVersion、CatalogLanguageAdapter、MetaData:OperServiceDefn、OperServiceOperation、OperMessageCatalog、OperPortalRegistry，以及新版CLI（scripts/managed_operations.py、object_operations.py）。URI和原权限不变；旧客户端无expectedVersion写入会拒绝。需更新完整原生工程和父包清单，不能仅替换XML正文。配置/删除需按[原始计划工作流](12-service-defn-api.md#原始数据库版本)重新生成快照；基本healthcheck不能单独证明并发语义。
 
 独立 SQL / Project 版本保护需配套新版编译后的 `MetaData:OperSqlDefn`、`MetaData:OperProjectDefn`、`Utility:DefinitionVersion` 与新版CLI（含 `scripts/sql_project_operations.py` 及其他定义的工程存在性检查）。旧客户端无expectedVersion写入会被拒绝；URI、服务操作与权限不变。安装后按 [SQL](04-sql-defn-api.md) / [Project](11-oper-project-defn-api.md) 核对能力、428/409、dry-run与隔离实际保存。不能仅替换XML正文或仅更新脚本。
 
 HTML/StyleSheet版本保护需要同时安装新版编译后的OperHtmlDefn、OperStylesheetDefn、NativeAdapter和CLI（scripts/content_operations.py），继续依赖Utility:DefinitionVersion。已在panwx25验证428/409、dry-run、真实并发创建/修改及保存后异常回滚；REST URI和正式权限不变。部署后核对能力标记与完整原生编译工程，不能只替换XML正文。见 [版本契约](17-ci-html-stylesheet-api.md#html-与-stylesheet)。
 
-Menu 版本保护需同时部署新版编译后的 `MetaData:OperMenuDefn`、`Utility:MenuCodeAdapter` 和 CLI（含 `scripts/menu_operations.py`），继续依赖 `Utility:DefinitionVersion`、`NativeAdapter`、`ObjectKeyResolver`。旧客户端缺 `expectedVersion` 的写入会被拒绝；REST URI、操作和权限不变。按 [Menu版本工作流](14-menu-defn-api.md#原始版本与冲突处理2026-10-29) 核对能力标记、428/409、dry-run 和隔离对象实际保存。
+Menu 版本保护需同时部署新版编译后的 `MetaData:OperMenuDefn`、`Utility:MenuCodeAdapter` 和 CLI（含 `scripts/menu_operations.py`），继续依赖 `Utility:DefinitionVersion`、`NativeAdapter`、`ObjectKeyResolver`。旧客户端缺 `expectedVersion` 的写入会被拒绝；REST URI、操作和权限不变。按 [Menu版本工作流](14-menu-defn-api.md#菜单和程序的原始数据库版本) 核对能力标记、428/409、dry-run 和隔离对象实际保存。
 
 CI 版本保护需同时部署新版编译后的 `MetaData:OperCIDefn`、`Utility:NativeAdapter` 和 CLI（含 `scripts/ci_operations.py`），继续依赖 `Utility:DefinitionVersion`。REST URI与权限不变，不增加服务操作；仅更新客户端或XML正文不能启用。新服务端拒绝无原始expectedVersion的写入，安装后按 [CI版本工作流](17-ci-html-stylesheet-api.md) 验证读取能力、428/409、dry-run和隔离对象实际保存。
 

@@ -1,8 +1,8 @@
 """Export/apply a page structure with a validated context baseline and id mapping."""
 import json
-import os
 from datetime import datetime
 from pathlib import Path
+import edit_snapshots as snapshots
 
 ENDPOINT = 'AI_OPER_PAGE_DEFN.v1/'
 
@@ -41,11 +41,10 @@ def _context(api, name):
 
 
 def _write_json(path, payload):
-    path = Path(path)
-    tmp = path.with_suffix(path.suffix + '.tmp')
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding='utf-8')
-    os.replace(tmp, path)
-    return path
+    return snapshots.publish(path, json.dumps(payload, ensure_ascii=False, indent=1).encode('utf-8'))
+
+
+from definition_operations import snapshot_version
 
 
 def export_structure(api, page, name=None):
@@ -53,6 +52,23 @@ def export_structure(api, page, name=None):
     if not data.get('exists'):
         raise api.PSAPIError(f'Page 不存在，无法导出结构：{page}')
     target = name or page
+    structure = structure_from_read(data, page, target)
+    # The token and controls must come from the same read for in-place edits.
+    target_state = data if target == page else _read(api, target)
+    snapshot_version(api, target_state, 'pageVersionControl', 'p1:', legacy_unmarked=True)
+    snapshot = dict(_context(api, target),
+                    existed=bool(target_state.get('exists')), sourcePage=page,
+                    capturedAt=datetime.now().isoformat(timespec='seconds'),
+                    fieldCount=len(structure['fields']),
+                    baseStructure=structure_from_read(target_state, target, target)
+                    if target_state.get('exists') else None)
+    for key in ('version', 'versionExists', 'pageVersionControl'):
+        if key in target_state:
+            snapshot[key] = target_state[key]
+    return structure, snapshot
+
+
+def structure_from_read(data, page, target):
     ordered = sorted(data.get('fields', []), key=lambda f: f['raw'].get('FIELDNUM') or 0)
     fields = []
     for f in ordered:
@@ -65,19 +81,12 @@ def export_structure(api, page, name=None):
         if f.get('btndata'):
             item['btndata'] = [_strip(b, BTN_MANAGED) for b in f['btndata']]
         fields.append(item)
-    structure = {
+    return {
         'pageName': target,
         'sourcePage': page,
         'page': _strip(data['raw'], PAGE_MANAGED),
         'fields': fields,
     }
-    # target == page: the token comes from the same read as the data
-    target_state = data if target == page else _read(api, target)
-    snapshot = dict(_context(api, target), version=target_state['version'],
-                    existed=bool(target_state.get('exists')), sourcePage=page,
-                    capturedAt=datetime.now().isoformat(timespec='seconds'),
-                    fieldCount=len(fields))
-    return structure, snapshot
 
 
 def snapshot_path_for(path):
@@ -85,7 +94,7 @@ def snapshot_path_for(path):
 
 
 def write_snapshot(path, snapshot):
-    _write_json(path, snapshot)
+    snapshots.save(path, snapshot)
 
 
 def load_structure(api, path):
@@ -104,11 +113,10 @@ def load_snapshot(api, structure_path, explicit, target):
         raise api.PSAPIError(
             f'缺少版本基线快照：{path}。请先用 `page structure` 重新导出（不要用手工文件直接写库）。')
     try:
-        snap = json.loads(path.read_text('utf-8-sig'))
-    except ValueError as exc:
+        snap = snapshots.read(api, path, structure_path)
+    except (OSError, ValueError) as exc:
         raise api.PSAPIError(f'快照不可读：{path}') from exc
-    if not snap.get('version'):
-        raise api.PSAPIError(f'快照缺少 version：{path}')
+    snapshot_version(api, snap, 'pageVersionControl', 'p1:', legacy_unmarked=True)
     context = _context(api, target)
     if snap.get('definitionName') != target:
         raise api.PSAPIError(
@@ -191,15 +199,21 @@ def _same(a, b):
     return str(a).strip() == str(b).strip()
 
 
-def _verify_readback(api, data, create, result, out, target):
+def _control_ids(api, data, result):
     raw_ids = result.get('pnlFldIds', '').strip(',')
     ids = [int(x) for x in raw_ids.split(',') if x] if raw_ids else []
-    if len(ids) != len(data['fields']):
+    if len(ids) != len(data['fields']) or result.get('fieldCount', len(ids)) != len(ids):
         raise api.PSAPIError(f'返回的 pnlFldIds 数量不符：{len(ids)} != {len(data["fields"])}')
     if len(set(ids)) != len(ids):
         raise api.PSAPIError('返回的 pnlFldIds 有重复')
+    return ids
+
+
+def _verify_readback(api, data, ids, result, out, target):
+    if not out.get('exists'):
+        raise api.PSAPIError('回读时页面不存在。')
     by_id = {int(f['pnlFldId']): f for f in out.get('fields', [])}
-    if len(by_id) != len(data['fields']):
+    if len(by_id) != len(data['fields']) or len(by_id) != len(out['fields']):
         raise api.PSAPIError(f'回读控件数不符：期望 {len(data["fields"])}，实际 {len(by_id)}')
     for pos, (item, fid) in enumerate(zip(data['fields'], ids), 1):
         f = by_id.get(fid)
@@ -262,33 +276,16 @@ def _verify_readback(api, data, create, result, out, target):
 
 def _rewrite_file(path, data, mapping):
     """Absorb the one-shot `new` marks and record the assigned native ids."""
-    changed = False
     for item in data['fields']:
         fid = mapping.get(str(item['id']))
-        if fid is None:
-            continue
-        if item.get('pnlFldId') != fid:
+        if fid is not None:
             item['pnlFldId'] = fid
-            changed = True
-        if 'new' in item:
-            item.pop('new')
-            changed = True
-    if changed:
-        _write_json(path, data)
+            item.pop('new', None)
+    _write_json(path, data)
 
 
-def apply_structure(api, args, data, target):
-    _validate_file(api, data)
-    create = bool(getattr(args, 'create', False))
-    dry = bool(getattr(args, 'dry_run', False))
-    snap, snap_path = load_snapshot(api, Path(args.file), getattr(args, 'snapshot', None), target)
-    before = _read(api, target)
-    if create and before.get('exists'):
-        raise api.PSAPIError(f'Page 已存在，不能按 create 应用：{target}')
-    if not create and not before.get('exists'):
-        raise api.PSAPIError(f'Page 不存在，请使用 --create：{target}')
-
-    mapping = load_mapping(api, Path(args.file), target)
+def resolve_fields(api, data, target, path, create):
+    mapping = load_mapping(api, path, target)
     fields = []
     for item in data['fields']:
         entry = {'id': item['id'], 'raw': item['raw']}
@@ -304,12 +301,27 @@ def apply_structure(api, args, data, target):
             elif not item.get('new'):
                 raise api.PSAPIError(
                     f'控件 {item["id"]} 缺少 pnlFldId；新增控件请显式写 "new": true，'
-                    f'或先执行一次 create 以生成 {mapping_path_for(args.file)}')
+                    f'或先执行一次 create 以生成 {mapping_path_for(path)}')
         fields.append(entry)
+    return fields
+
+
+def apply_structure(api, args, data, target):
+    _validate_file(api, data)
+    create = bool(getattr(args, 'create', False))
+    dry = bool(getattr(args, 'dry_run', False))
+    snap, _ = load_snapshot(api, Path(args.file), getattr(args, 'snapshot', None), target)
+    before = _read(api, target)
+    if create and before.get('exists'):
+        raise api.PSAPIError(f'Page 已存在，不能按 create 应用：{target}')
+    if not create and not before.get('exists'):
+        raise api.PSAPIError(f'Page 不存在，请使用 --create：{target}')
+
+    fields = resolve_fields(api, data, target, Path(args.file), create)
 
     payload = dict(pageName=target, operationType='applyStructure',
                    mode='create' if create else 'sync',
-                   expectedVersion=snap['version'],
+                   expectedVersion=snap.get('version'),
                    fields=fields)
     if 'page' in data:
         payload['page'] = data['page']
@@ -319,10 +331,21 @@ def apply_structure(api, args, data, target):
         payload['dryRun'] = True
     try:
         result = api._api_call(ENDPOINT, payload)
-    except api.PSAPIError as exc:
+    except (api.PSAPIError, api.PSAuthError) as exc:
         if getattr(exc, 'code', None) in (409, 428):
-            raise api.PSAPIError(
-                f'版本基线已过期（{exc}）。页面在 {snap.get("capturedAt")} 导出后被修改，请重新导出。') from exc
+            hint = '原稿和快照已保留，未重试。'
+            if exc.code == 409 and 'baseStructure' in snap:
+                try:
+                    from edit_merge import compare_text
+                    latest = _read(api, target)
+                    current = structure_from_read(latest, target, target) if latest.get('exists') else None
+                    def render(value):
+                        return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True)
+                    hint += '\n' + compare_text(api, render(snap['baseStructure']), render(data), render(current))
+                except Exception:
+                    hint += ' 最新结构读取或比较失败。'
+            raise api.PSAPIError('页面版本基线已过期，请核对最新定义。', code=exc.code, hint=hint) from exc
+        exc.apply_unconfirmed = not dry
         raise
 
     if dry:
@@ -336,34 +359,41 @@ def apply_structure(api, args, data, target):
         result['readback'] = 'skipped (dry run rolled back)'
         return result
 
-    # the page is committed from here on: keep a server receipt and the id mapping
-    # before anything else can fail
-    ids = [int(x) for x in result.get('pnlFldIds', '').strip(',').split(',') if x]
-    context = _context(api, target)
-    receipt = dict(context, pageName=target, fieldCount=result.get('fieldCount'),
-                   version=result.get('version'), pnlFldIds=result.get('pnlFldIds'),
-                   submittedAt=datetime.now().isoformat(timespec='seconds'))
-    receipt_path = _write_json(receipt_path_for(args.file), receipt)
-    mapping_now = {item['id']: fid for item, fid in zip(data['fields'], ids)}
-    mapping_path = _write_json(mapping_path_for(args.file),
-                               dict(context, pageName=target, mapping=mapping_now))
-    snap['version'] = result.get('version')
-    snap['existed'] = True
-    snap['capturedAt'] = datetime.now().isoformat(timespec='seconds')
-    write_snapshot(snap_path, snap)
-
+    # Commit acknowledged. Publish the raw receipt even if the id list is malformed.
+    result.update(saved=True, readbackVerified=False, registered=False)
+    stage = '保存回执'
     try:
+        context = _context(api, target)
+        receipt = dict(context, pageName=target, fieldCount=result.get('fieldCount'),
+                       version=result.get('version'), pnlFldIds=result.get('pnlFldIds'),
+                       submittedAt=datetime.now().isoformat(timespec='seconds'))
+        saved = snapshots.unique(Path(args.file).with_name(target + '.saved.structure.json'))
+        result['receiptPath'] = str(_write_json(receipt_path_for(saved), receipt))
+        stage = '校验控件映射'
+        ids = _control_ids(api, data, result)
+        mapping = {item['id']: fid for item, fid in zip(data['fields'], ids)}
+        stage = '保存控件映射'
+        result['mappingPath'] = str(_write_json(mapping_path_for(saved),
+                                                dict(context, pageName=target, mapping=mapping)))
+        stage = '回读校验'
+        if result.get('pageVersionControl') == 2:
+            snapshot_version(api, result, 'pageVersionControl', 'p1:')
+            snap.update(pageVersionControl=2, versionExists=result['versionExists'])
         out = _read(api, target)
-        ids = _verify_readback(api, data, create, result, out, target)
-    except api.PSAPIError as exc:
-        raise api.PSAPIError(
-            f'页面已提交，但回读校验失败：{exc}；回执 {receipt_path}，映射 {mapping_path}') from exc
-
-    _rewrite_file(Path(args.file), data, mapping_now)
-    result['pnlFldIds'] = ',' + ','.join(str(i) for i in ids) + ','
-    result['readbackFieldCount'] = len(ids)
-    result['readbackVersion'] = out.get('version')
-    result['mapping'] = mapping_now
-    result['receiptPath'] = str(receipt_path)
-    result['mappingPath'] = str(mapping_path)
-    return result
+        _verify_readback(api, data, ids, result, out, target)
+        result.update(readbackVerified=True, readbackFieldCount=len(ids), readbackVersion=out.get('version'),
+                      mapping=mapping, pnlFldIds=',' + ','.join(str(i) for i in ids) + ',')
+        stage = '另存编辑稿和快照'
+        snap.update(version=result.get('version'), existed=True, capturedAt=datetime.now().isoformat(timespec='seconds'),
+                    baseStructure=structure_from_read(out, target, target), fieldCount=len(ids))
+        _rewrite_file(saved, data, mapping)
+        write_snapshot(snapshot_path_for(saved), snap)
+        result.update(savedFilePath=str(saved), savedSnapshotPath=str(snapshot_path_for(saved)))
+        return result
+    except Exception as exc:
+        message = f'页面已提交，但{stage}失败（{type(exc).__name__}）。'
+        result.update(status='partial_success', error=message, code=getattr(exc, 'code', None),
+                      recovery='先回读页面并核对控件和版本，确认后再补工程登记。不要重发 page apply。')
+        error = api.PSAPIError(message, hint=result['recovery'])
+        error.apply_result = result
+        raise error from exc

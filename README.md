@@ -1,12 +1,14 @@
 # PeopleSoft Vibe Coding 工具
 
-[中文](#中文) · [English](#english) · [2.0.3 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.0.3)
+使用同一版本的 CLI 和 `C_META_DATA_PKG` 原生工程。安装步骤与目标环境验收见 [INSTALL.md](INSTALL.md)。
+
+[中文](#中文) · [English](#english) · [2.1.0 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.0) · [MITNC-1.1](LICENSE)
 
 ## 中文
 
 PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 PeopleSoft。Agent 通过 ps-cli 查询现有定义、编写和编译 PeopleCode、维护页面与组件，并将变更登记到 Application Designer 工程中。开发者也可以直接使用命令行完成这些操作。
 
-当前正式版为 **2.0.3**。
+当前正式版为 **2.1.0**。新增[管理命令](references/ps-admin.md)、多语言维护和工程删除预演。升级时请同时更新 CLI 和服务端，按[变更记录](CHANGELOG.md)迁移旧的搜索类型编号。
 
 ### 两个主要交付物
 
@@ -48,7 +50,7 @@ PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 P
 | 定义 / 命令 | 主要能力 |
 |---|---|
 | Application Package / `app-pkg` | 根包增删、子包、类结构及类 PeopleCode 查询和维护 |
-| Field / `field` | 全局字段属性、Label、XLAT 全生效日期基准维护和已开放的明确删除 |
+| Field / `field` | 全局字段属性、Label、XLAT 基准值和单语言译文维护 |
 | Record / `record` | 结构、字段/子记录、索引、事件 PeopleCode、视图 SQL 和 Build |
 | SQL / `sql` | SQL 定义、属性及正文维护 |
 | Application Engine / `ae` | Section、Step、Action、PeopleCode 和 SQL 维护 |
@@ -58,7 +60,7 @@ PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 P
 | Component Interface / `ci` | CI 属性、集合、映射及自定义 Methods PeopleCode |
 | SVG Image / `image` | 单一 SVG 原生定义克隆、二进制指纹和双版本保护 |
 | HTML / `html`；StyleSheet / `stylesheet` | HTML 和自由格式样式表的属性、正文维护 |
-| Project / `project` | 工程属性、完整成员键、Copy / Delete 与比较/迁移标记 |
+| Project / `project` | 工程属性、成员键、迁移标记、校验和工程容器删除 |
 | Service / `service`；Service Operation / `service-op` | 服务、操作/版本、Handler、Routing、授权、REST / 同步 SOAP Provider、WSDL / XSD |
 | Message Catalog / `message-catalog` | 消息集、消息正文/说明及独立语言翻译；复用系统 `MESSAGE_CATALOG1` / `MESSAGE_CATALOG_CI` |
 | Portal Registry / `portal` | 门户 Folder、CREF、Link、关联及权限 |
@@ -105,7 +107,7 @@ python scripts/peoplesoft_api.py record struct JOB
 
 A PeopleSoft Vibe Coding tool for developing PeopleSoft with an AI agent using natural language. Through ps-cli, the agent can inspect existing definitions, write and compile PeopleCode, maintain pages and components, and add changes to Application Designer projects. Developers can also run these commands directly.
 
-The current stable release is **2.0.3**.
+The current stable release is **2.1.0**. It adds [administration commands](references/ps-admin.md), multilingual editing, and a dry run for project deletion. Upgrade the CLI and server together and migrate legacy search type IDs as described in the [changelog](CHANGELOG.md).
 
 ### Two main deliverables
 
@@ -147,7 +149,7 @@ These version numbers refer to **PeopleTools**. Validation on 8.60 does not cert
 | Definition / command | Main capabilities |
 |---|---|
 | Application Package / `app-pkg` | Root package create/delete, subpackages, classes, and class PeopleCode |
-| Field / `field` | Global field properties, labels, effective-dated base XLAT maintenance, and supported explicit deletion |
+| Field / `field` | Global field properties, labels, effective-dated XLAT values and translations |
 | Record / `record` | Structure, fields/subrecords, indexes, event PeopleCode, view SQL, and Build |
 | SQL / `sql` | SQL definitions, properties, and statement text |
 | Application Engine / `ae` | Sections, steps, actions, PeopleCode, and SQL |
@@ -157,7 +159,7 @@ These version numbers refer to **PeopleTools**. Validation on 8.60 does not cert
 | Component Interface / `ci` | CI properties, collections, mappings, and custom Methods PeopleCode |
 | SVG Image / `image` | Native single-SVG cloning, binary fingerprints, and source/target version guards |
 | HTML / `html`; StyleSheet / `stylesheet` | Properties and content of HTML definitions and free-form stylesheets |
-| Project / `project` | Properties, complete item keys, Copy / Delete, and comparison/migration flags |
+| Project / `project` | Properties, item keys, migration flags, validation and project container deletion |
 | Service / `service`; Service Operation / `service-op` | Services, operation versions, handlers, routings, permissions, REST / synchronous SOAP providers, and WSDL / XSD |
 | Message Catalog / `message-catalog` | Message sets, text/explanations, and individual translations using delivered `MESSAGE_CATALOG1` / `MESSAGE_CATALOG_CI` |
 | Portal Registry / `portal` | Folders, CREFs, links, associations, and permissions |
@@ -202,6 +204,6 @@ The core project contains the MetaData APIs and their actual runtime dependencie
 
 ## License / 许可
 
-Original content is licensed under [MIT](LICENSE). See [NOTICE.md](NOTICE.md) for Oracle-generated content and third-party rights, and [SECURITY.md](SECURITY.md) for deployment guidance. This project is not affiliated with, sponsored by, or certified by Oracle.
+Original work is available under [MITNC-1.1 (MIT + No Capture)](LICENSE). Commercial use is permitted subject to the license conditions and exclusions. See [NOTICE.md](NOTICE.md) for Oracle-generated content and third-party rights, and [SECURITY.md](SECURITY.md) for deployment guidance. This project is not affiliated with, sponsored by, or certified by Oracle.
 
-原创内容采用 [MIT](LICENSE)；Oracle 生成内容及第三方权利见 [NOTICE.md](NOTICE.md)，部署要求见 [SECURITY.md](SECURITY.md)。本项目与 Oracle 无隶属、赞助或认证关系。
+原创内容采用 [MITNC-1.1（MIT + No Capture）](LICENSE)，允许符合条款的商业使用。Oracle 生成内容及第三方权利见 [NOTICE.md](NOTICE.md)，部署要求见 [SECURITY.md](SECURITY.md)。本项目与 Oracle 无隶属、赞助或认证关系。

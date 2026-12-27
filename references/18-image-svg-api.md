@@ -1,8 +1,10 @@
 # SVG Image 定义
 
-`image struct/exists/clone` 复用 Content 原生管理器及 HTML Read/Write Service Operation，使用 `kind=image`、CONTTYPE=1 和独立 `image1:` 原始版本。仅开放本模块实际使用的单一 SVG Image 的原生克隆；不宣称支持 PNG/JPEG、本地文件导入、多个替代图或多语言编辑。这与全局 Image Field 不同。
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
 
-先读取源 SVG 与不存在的目标名称。原生 Content 管理器对 Image 返回空的 `ContStrData`，该属性不代表图片正文；读取返回基准及翻译 BLOB 指纹。clone 同时携带源与目标的原始快照，通过原生完整对象 SaveNewDefn 保留二进制数据；缺失428、冲突409。支持原生保存后回滚的 dry-run，必须另读目标及源证明无变更；真实保存后回读并核对原生 BLOB。工程类型49，完整值为名称/1。HTML 与 SVG 共用已有操作权限，不创建新授权。
+SVG Image 使用 HTML 的读写入口和原生 Content 管理器，kind=image。版本来自 PSCONTDEFN（CONTTYPE=1，ALTCONTNUM=1）的 VERSION。clone 的 expectedSourceVersion 为源图原始数字，expectedVersion 为目标缺席时的显式 null。BLOB 指纹用来核对克隆内容。
+
+先在同一环境读取源 SVG 和不存在的目标，使用两份原始结构快照。原生 Content 管理器对 Image 返回空的 `ContStrData`。判断复制是否完整时，分别比较源和目标的 `blobFingerprint`、`translationBlobFingerprint`。这两个指纹的输入含不同的语言键和分段信息，不能互相比较来判断中英文图片字节是否相同。
 
 ```powershell
 python scripts/peoplesoft_api.py image struct C_REFRESH --output source-image.json
@@ -11,4 +13,11 @@ python scripts/peoplesoft_api.py image clone C_XI_REFRESH --source C_REFRESH --s
 python scripts/peoplesoft_api.py image clone C_XI_REFRESH --source C_REFRESH --source-snapshot source-image.json --snapshot target-absent.json --project C_XI_261031
 ```
 
-需要同步部署 `CoreOperHtmlDefn`、`NativeAdapter` 和 CLI。权限错误须处理实际授权；不回退通用 SQL 写入。
+## 核对结果
+
+- `--dry-run` 只构建原生对象并预览属性，跳过 `SaveNewDefn`。成功时 `sourceUnchanged` 和 `targetAbsent` 为真，`saved`、`blobCopyVerified`、`projectRegistered` 为假。此时指纹对应缺席目标，`verified=true` 只确认预演检查通过。
+- 实际克隆时，服务端先保存新目标并核对主图。若原生保存遗漏语言头或内容，在同一事务内按源图恢复对应语言行，分别返回 `languageHeadersRestored`、`languageContentRestored`。校验失败回滚。仅支持完整复制单一 SVG，不接受独立译文或属性补丁。
+- CLI 在请求前后核对源版本及两组指纹。真实保存还要核对响应、目标回读版本及两组指纹，然后登记类型 49、名称和 `1`。确认 `saved`、`blobCopyVerified` 和 `projectRegistered` 均为真。响应异常或登记失败先回读目标和工程，再判断是否只需补登记。
+- 8.60 实测 `CONTSTYLE=900` 的 SVG 在 AD 的 Export Image 和 Copy To File 中可能只包含基准字节，即使 XML 有英文块。迁移后另核目标库语言头与内容。不能由 AD 预览、标签或复制成功推断跨库迁移完整。
+
+保持 `MetaData:Read:OperHtmlDefn`、`MetaData:Write:OperHtmlDefn`、`Utility:NativeAdapter` 与 CLI 配套。语言行修复需使用更新后的写入类。HTML 与 SVG 共用已有操作权限。权限错误须处理实际授权，禁止用通用 SQL 接口写入。

@@ -1,4 +1,6 @@
-# Agent 安装与服务端部署入口
+# PeopleSoft 元数据工具安装与服务端部署
+
+本指南适用于 **2.1.0 正式版**。请从同一份已校验的发行包安装 CLI 和原生工程。升级前先备份并比较目标环境，按[搜索编号迁移说明](references/02-search-defn-api.md#编号迁移2026-11-02)更新直接调用 API 的客户端。
 
 用户可以直接把下面这一句交给 Agent：
 
@@ -12,7 +14,7 @@ This is the installation entry point for agents. Install the local skill, then d
 
 提供 GitHub 链接和安装意图；打开 Agent 给出的填写文件，填写需要的环境登录地址、用户名和密码，保存后说“填好了”。不用的环境块全部留空即可，Agent 自动跳过；填了一部分的环境会明确指出缺项。已在本轮提供的信息由 Agent 预填，不重复询问。填写且明确要求安装的环境就是本轮目标，不为每个普通步骤重复请求确认。
 
-查工具、下载校验、配置合并、原生比较/备份/导入、编译、IB 配置及验收由 Agent 完成。进度用“下载中、准备环境、部署中、验证中”说明结果，不向用户抛命令、日志或技术选择题。需要角色授权时，只提醒用户或管理员分配预置角色；证据不足以唯一选择目标、存在业务定制冲突或确实缺少部署权限时，才集中说明具体需要用户处理的一件事。不要把尚未安装的接口当作自动安装自身的入口。
+查工具、下载校验、配置合并、原生比较/备份/导入、编译、IB 配置及验收由 Agent 完成。进度用“下载中、准备环境、部署中、验证中”说明结果，不向用户抛命令、日志或技术选择题。外部系统接入时，请目标管理员先核对角色，手工创建缺失的角色并关联同名许可权列表，再按需分配给接口账号。证据不足以唯一选择目标、存在业务定制冲突或确实缺少部署权限时，才集中说明具体需要用户处理的一件事。不要把尚未安装的接口当作自动安装自身的入口。
 
 ## 1. 确定目标与已有状态
 
@@ -38,12 +40,12 @@ This is the installation entry point for agents. Install the local skill, then d
 
 1. 从 [最新稳定版](https://github.com/pwj-lang/peoplesoft-cli/releases/latest) 选择正式 Release，记录 tag、版本、下载地址及校验和。用户指定版本时使用指定版本；不要把 main 分支当成已发行运行包。
 2. 下载该 Release 的 `ps-cli-<版本>.zip` 和 `SHA256SUMS.txt`，核对 ZIP 的 SHA256；校验不符时停止使用该包。CLI、参考文档和原生服务端工程应来自同一发布包，整个安装过程固定使用这个版本。
-3. 解压到当前 Agent 支持的 skills 目录，使最终入口为 `<skills目录>/ps-cli/SKILL.md`，避免多套一层 `ps-cli/ps-cli/`。Codex 通常使用 `~/.codex/skills`，其他 Agent 按其实际配置；不要为了安装一个 Agent 而写入所有客户端目录。
+3. 将 `ps-cli` 解压到使用方配置的技能目录，确保入口为 `<技能目录>/ps-cli/SKILL.md`。仅更新选定的安装目录，保留本机独有文件和配置。
 4. 更新已有安装前备份独有修改，不覆盖 `.peoplesoft` 中其他环境或凭据。核对 `SKILL.md` 中的版本、CLI 可执行性和原生 XML/INI 文件是否齐全。
 
 先复用已经下载且哈希匹配的包。下载设置连接/总时限并观察进度，单次长时间无进展就停止，有限重试后尝试官方可用下载入口或本机既有代理；公共发布包可通过可用镜像取回，但最终必须与官方发布的校验值匹配。不要让用户先配置代理、下载 ZIP 或解压，也不要无限等待同一失败请求。原生 AD/Oracle 客户端不是本包交付物：先自动寻找可用安装和连接别名，确实没有时再说明“需要可用部署工具或部署机器”，不假称只凭 PIA 地址就能首次导入。
 
-新包包含 `assets/security/manifest.json` 时，先运行 `python scripts/verify_install_security.py` 核对原生许可权、操作/CI 权限及角色交付；它只检查交付物，不替代目标导入和用户名授权验收。当前维护工程已包含两套角色，导入后分别核对；较旧 AD 客户端可能跳过角色（8.55 已实测），此时才使用同包 `assets/security/pscli-roles.dat` 与 `roles-import.dms` 原生补导。Agent 在私有工作副本填入路径，备份并处理已授权的同名冲突，补导后确认用户成员未变。模板内路径占位符不能原样执行；角色已正确迁移时不重复补导。
+新包包含 `assets/security/manifest.json` 时，先运行 `python scripts/verify_install_security.py` 核对原生许可权、操作/CI 权限及角色交付；它只检查交付物，不替代目标导入和用户名授权验收。工程包含两套角色。导入后请分别核对目标系统的许可权列表和角色。若 `Copy From File` 中只有 `Permission Lists`、没有 `Roles`，由接入方管理员在目标系统手工创建缺失的角色并[关联对应许可权列表](references/install-discovery.md#预置许可权和角色)。已有角色先核对关联，避免重复创建或覆盖原有成员。8.55 已验证的 Data Mover 补导方式见同一节。
 
 2.0.2 及更新发布包包含本指南、安装助手和预置安全交付物。2.0.1 的历史 ZIP 不含这些新增内容。读取 main 的最新指南时留意所选包的实际能力；历史包缺少助手时由 Agent 执行相同发现/私有文件填写流程，不把缺少新工具变成用户需运行旧命令的理由。运行代码、接口参考及工程仍取所选 Release；不要混入 main 脚本、虚构历史包已包含许可权或改写历史 ZIP。
 
@@ -58,15 +60,41 @@ python scripts/peoplesoft_api.py env list
 
 部署前读取 [SKILL.md](SKILL.md)、[架构与交付边界](references/architecture.md)、[开发规范](references/development-standards.md)、[安装与认证参考](references/01-auth-api.md) 和 [已知问题](references/known-code-issues.md)。需要哪类写入验收，再读取对应对象参考。
 
+### 部署清单与补丁核对
+
+带有 [部署清单](assets/deployment.json) 的版本可在 Skill 目录执行以下只读检查。正式发行版本号按清单生成时的记录展示。发行附件的独立校验仍按上节执行。
+
+```powershell
+python -B scripts/peoplesoft_api.py deployment --offline
+python -B scripts/peoplesoft_api.py deployment --environment <环境名> --json
+```
+
+离线命令无需登录，核对版本和交付文件的 SHA-256。另用 `python -B scripts/verify_install_security.py` 验证两套角色、许可权列表、操作和 CI 方法，确认读取 21 项、写入 37 项。文件校验通过后仍需单独验证目标授权。
+
+当前安装只使用 `catalog.baseline` 对应的完整工程。`patchBaseline` 与 `patches` 记录旧安装和归档补丁，`integrated` 记录已合入的 Record 改动，`baseline.revisions` 记录随后合入的程序修复。`online` 为空表示没有待交付的在线程序。不要在新工程上重放历史补丁。
+
+已有 API 时，通过 `--environment` 仅为本次检查选择环境。命令两次回读清单中 16 个 MetaData 程序、3 个公共类和 5 个 JSON 类的独立版本及源码，核对服务端能力。任一公共依赖不符时返回 `review`，先做 AD 比较。数据库版本仅在同一环境内比较。读取失败时不能判断部署情况。
+
+2.1.0 的完整原生工程已合入服务操作授权、多语言维护、工程删除、Oracle 索引与视图重建等修复。已有环境请先核对部署。升级程序不会自动重建既有索引和视图。
+
+| `live.status` | 处理 |
+|---|---|
+| `current` | 受检程序和能力与清单一致。另行核对工程成员、授权和运行结果 |
+| `review` | 存在旧安装、混合版本、未知源码或能力差异。先用 AD Compare 核对目标改动、依赖和 Delete 键 |
+
+检查完成返回 0，文件错误、无法读取或需核对返回 1。检查过程不会导入工程、编译或分配角色。
+
 ## 3. 通过原生 AD 完成首次导入
 
 **尚未安装的 MetaData API 不能用来安装自身。** 已有 API 时可先预检判断版本、路由及缺项；首次部署从随包的 `C_META_DATA_PKG/` 原生 XML/INI 工程开始，通过匹配目标版本的 Application Designer 导入。
 
 工程 XML/INI 必须与 AD 原始导出逐字节一致，包括来源环境地址。安装时直接使用原文件，不生成改址副本，不替换占位地址、TOOLSREL、源码或编译块。导入后的目标环境配置通过 PeopleSoft 原生界面或已授权接口处理。
 
-2.0.3 工程清单为 305 条迁移成员（279 Copy、26 Delete）、299 个原生实例、100 个编译程序及 38 个 Service Operations；包含两套工具许可权和两套角色，以及 8.55 兼容修复。这些数量是该版本的核对基线；其他版本以自身清单为准。工程包含实际使用的 `C_JSON_API`、`C_COMMONS_PKG` 依赖；只导入同名应用根包会漏掉运行依赖。
+随包的 `C_META_DATA_PKG` 由 PeopleTools 8.60.10 原生导出，含 323 个迁移成员（278 Copy、45 Delete）、89 个编译程序、38 个服务操作和 3 个 SQL 定义。安装后的定义接口使用[数据库数字版本](references/native-definition-versions.md)。其他 PeopleTools 版本需在目标端编译验收。
 
-1. 核实目标数据库和 PeopleTools；使用该目标支持的 AD 客户端。主要验证基线是 Oracle / PeopleTools 8.60.10。8.55 已实测本次兼容读取、Service 保存及角色迁移，详细范围见 [兼容记录](references/peopletools-compatibility.md)；8.54 和其他组合仍按目标验证，不以 8.57 划硬门槛；继续原生比较、导入和目标编译，以实际失败定位到具体功能。来源 INI 的 TOOLSREL / XML 编译版本记录导出来源，本身不能证明旧目标必然拒绝。不要预先要求用户升级。
+本版随包交付两套工具许可权及对应角色。完整工程包含实际使用的 `C_JSON_API` 和 `C_COMMONS_PKG` 依赖。只导入同名应用根包会漏掉这些依赖。
+
+1. 核实目标数据库和 PeopleTools；使用该目标支持的 AD 客户端。主要验证基线是 Oracle / PeopleTools 8.60.10。8.55 已实测部分读取、Service 保存及角色迁移，详细范围见 [兼容记录](references/peopletools-compatibility.md)；8.54 和其他组合仍按目标验证，不以 8.57 划硬门槛；继续原生比较、导入和目标编译，以实际失败定位到具体功能。来源 INI 的 TOOLSREL / XML 编译版本记录导出来源，本身不能证明旧目标必然拒绝。不要预先要求用户升级。
 2. 对目标已有相关定义作原生备份，再执行 Compare From File，保存比较报告。检查自定义差异、共享根包和全部 Delete 键。目标不存在的 Delete 对象可属于正常迁移状态；目标存在且仍被其他业务使用时，不能盲目删除或覆盖。
 3. 对已确认范围执行 Copy From File，核对退出码、原生日志中的处理条目、成功标记和错误。命令无输出、进程退出或工程名出现，都不足以证明导入成功。
 
@@ -82,8 +110,9 @@ python scripts/peoplesoft_api.py env list
 
 ## 4. 编译、必要 DDL 与依赖核验
 
-- 在目标版本原生编译整个工程，逐项检查错误及缺类；2.0.3 对应 100 个程序。不能手改 XML 的 TOOLSREL、替换源码后保留旧编译块，或把来源编译成功当作目标成功。
+- 在目标版本原生编译整个工程，逐项检查错误及缺类；2.1.0 对应 89 个程序。不能手改 XML 的 TOOLSREL、替换源码后保留旧编译块，或把来源编译成功当作目标成功。
 - 根据目标现状，只对缺失或确需调整的 Record 创建/调整表、视图或索引，先检查生成 SQL。不要对整个工程盲目执行 Drop/Create，也不要套用旧版 Build 设置。
+- 验收 AE 前核对当前属主的视图 `PS_C_AE_ACTION_SEQ` 存在且有效。仅导入 `C_AE_ACTION_SEQ` 的 Record 和 SQLTYPE=2 定义不会创建物理视图。若缺失，先核源 SQL，单独 Build 这个视图，再核动作次序并双语读取有动作的程序。见 [AE 接口说明](references/05-app-engine-api.md)。
 - 如需 SQL DML，先检查 `C_AI_SQLAUD` 对应的 `PS_C_AI_SQLAUD` 表及 GUID 唯一索引；已有表保留数据。SQL DML 未获授权时保持关闭，不能为了安装冒烟而默认启用。
 - JSON 默认使用 AUTO。`org.json` / JavaApi 是可选后端，不把安装 JAR 或重启 domain 当作默认步骤；目标确有需要时再按 [后端说明](references/01-auth-api.md#json-兼容层2026-10-30) 配置。
 - 核验目标已有系统 `MESSAGE_CATALOG1` / `MESSAGE_CATALOG_CI`，并在使用消息维护时核对实际需要的方法权限。不要重新创建已退役的 `C_META_MSG_LANG` 页面、组件或 CI。

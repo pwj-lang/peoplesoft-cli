@@ -2,7 +2,8 @@
 import json
 import time
 from pathlib import Path
-from definition_operations import _context, _path, _save, _save_text
+import edit_snapshots as snapshots
+from definition_operations import editor_index, snapshot_version, _context, _path, _save, _save_text
 
 ENDPOINT = 'AI_OPER_COMPONENT_DEFN.v1/'
 INTERNET_ENUMS = {
@@ -104,14 +105,14 @@ def snapshot(api, args):
     code = args.op in ('modify-code', 'delete-code')
     if args.snapshot: path = Path(args.snapshot).resolve()
     elif code and args.file: path = Path(str(Path(args.file).resolve())+'.snapshot.json')
+    elif code: path = snapshots.resolve(api, editor_index(api, 'component', name, **program_key(args)))
     else: path = _path(api, 'component', name)
     if not path.is_file(): raise api.PSAPIError('缺少 Component 原始快照：先 struct/view-code，或指定 --snapshot。')
-    try: data=json.loads(path.read_text('utf-8-sig'))
+    try: data=snapshots.read(api, path, args.file if code else None)
     except (OSError, ValueError) as exc: raise api.PSAPIError(f'无法读取快照：{path}') from exc
     if not isinstance(data,dict) or any(data.get(k)!=v for k,v in _context(api,'component',name).items()):
         raise api.PSAPIError('快照的环境、服务器、账号、Component 或 Market 不符。')
-    if not str(data.get('version','')).startswith('c1:'):
-        raise api.PSAPIError('服务器缺少 Component 版本保护，请部署新版并重新读取。')
+    snapshot_version(api, data, 'componentVersionControl', 'c1:', legacy_unmarked=True)
     if data.get('artifactKind') != ('code' if code else 'structure'):
         raise api.PSAPIError('需要对应的结构或代码快照。')
     if code and any(data.get(k)!=v for k,v in dict(event=args.event,recordName=args.record or '',fieldName=args.field or '').items()):
@@ -124,6 +125,10 @@ def conflict(api,args,error):
         path=api._artifact_dir()/f'conflict_{time.time_ns()}_{identity(args)}.structure.json'
         _save(api,'component',identity(args),latest,path)
         hint=f'最新结构已保存：{path}；原稿和原快照保留，未重试。'
+        if args.op == 'modify-code' and latest.get('exists'):
+            from edit_merge import compare_file
+            current = api._api_call(ENDPOINT, dict(program_key(args), operationType='viewPeopleCode'))
+            hint += '\n' + compare_file(api, args.file, snapshot(api, args), current)
     except Exception as exc: hint=f'最新状态读取失败：{exc}；原稿和原快照保留。'
     raise api.PSAPIError(str(error),code=409,hint=hint) from error
 
@@ -132,7 +137,10 @@ def handle(api,args):
     if args.field and not args.record: raise api.PSAPIError('--field 需要 --record。')
     if args.op=='structDeep' or (args.op=='struct' and args.deep):
         data=api._api_call(ENDPOINT,dict(key(args),operationType='structDeep'))
-        api._print_component_struct_deep(data)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            api._print_component_struct_deep(data)
         return data
     if args.op=='struct':
         data=read(api,args)
@@ -147,9 +155,13 @@ def handle(api,args):
     if args.op=='view-code':
         if not args.event: raise api.PSAPIError('view-code 需要 --event。')
         data=api._api_call(ENDPOINT,dict(program_key(args),operationType='viewPeopleCode'))
+        _save(api,'component',name,data,editor_index(api,'component',name,**program_key(args)),'code',indexed=True,event=args.event,recordName=args.record or '',fieldName=args.field or '')
         f,sidecar=_save_text(api,'component',name,data,'code',data.get('peoplecode') or '',event=args.event,recordName=args.record or '',fieldName=args.field or '')
-        print(data.get('peoplecode') or '(no peoplecode)')
-        print(f'Cached: {f}\nSnapshot: {sidecar}')
+        if args.json:
+            print(json.dumps(dict(data, cachePath=str(f), snapshotPath=str(sidecar)), ensure_ascii=False, indent=2))
+        else:
+            print(data.get('peoplecode') or '(no peoplecode)')
+            print(f'Cached: {f}\nSnapshot: {sidecar}')
         return data
     if args.dry_run and args.op!='delete-code': raise api.PSAPIError('--dry-run 仅用于 delete-code。')
     project=args.project or api._active_project()
@@ -157,8 +169,10 @@ def handle(api,args):
     api._require_project(project)
     original=snapshot(api,args)
     before=read(api,args)
-    if before.get('componentVersionControl')!=1: raise api.PSAPIError('服务端没有版本保护；未写入。')
-    if before.get('version')!=original['version']: conflict(api,args,api.PSAPIError('Component 已在快照后修改。',code=409))
+    owner = before
+    if args.op in ('modify-code','delete-code') and before.get('componentVersionControl') == 2 and before.get('exists'):
+        owner = api._api_call(ENDPOINT, dict(program_key(args), operationType='viewPeopleCode'))
+    if snapshot_version(api,owner,'componentVersionControl','c1:') != original.get('version'): conflict(api,args,api.PSAPIError('Component 已在快照后修改。',code=409))
     if args.op == 'create':
         if before.get('exists'): raise api.PSAPIError('Component 已存在；create 不会覆盖它。')
     elif not before.get('exists'): raise api.PSAPIError('Component 不存在。')
@@ -211,13 +225,13 @@ def handle(api,args):
             if not original.get('programExists'): raise api.PSAPIError('快照中程序不存在。')
             payload.update(operationType='deletePeopleCode',expectedCode=api.json_escape(original.get('peoplecode') or ''),dryRun=bool(args.dry_run))
         else: raise api.PSAPIError('不支持的 Component 操作。')
-    try: result=api._api_call(ENDPOINT,dict(payload,expectedVersion=original['version']))
+    try: result=api._api_call(ENDPOINT,dict(payload,expectedVersion=original.get('version')))
     except api.PSAPIError as exc:
         if exc.code==409: conflict(api,args,exc)
         raise
     try:
         after=read(api,args)
-        if after.get('version')!=result.get('version'): raise ValueError('写后版本不一致，可能发生并发修改。')
+        if args.op == 'modify-props' and after.get('version')!=result.get('version'): raise ValueError('写后版本不一致，可能发生并发修改。')
         if args.op=='modify-props':
             if expected is not None:
                 for prop, value in expected.items():
@@ -234,6 +248,8 @@ def handle(api,args):
                 if len(pages)!=1 or any(pages[0].get(k)!=payload[k] for k in ('hidden','itemLabel','folderTabLabel') if k in payload): raise ValueError('页面属性回读不符')
         else:
             actual=api._api_call(ENDPOINT,dict(program_key(args),operationType='viewPeopleCode'))
+            if snapshot_version(api,actual,'componentVersionControl','c1:') != result.get('version'):
+                raise ValueError('程序写后版本不一致')
             if args.op=='modify-code' and api._peoplecode_signature(actual.get('peoplecode'))!=api._peoplecode_signature(code): raise ValueError('PeopleCode 回读不符')
             if args.op=='delete-code' and actual.get('programExists') is not bool(args.dry_run): raise ValueError('程序存在状态回读不符')
     except Exception as exc:

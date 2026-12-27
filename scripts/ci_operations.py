@@ -3,8 +3,9 @@ import hashlib
 import json
 import time
 from pathlib import Path
+import edit_snapshots as snapshots
 
-from definition_operations import _context, _path, _save, _save_text
+from definition_operations import _context, _path, _save, _save_text, native_version
 
 ENDPOINT = 'AI_OPER_CI_DEFN.v1/'
 WRITES = {'create': 'create', 'modify': 'modify', 'delete-item': 'deleteChild',
@@ -21,25 +22,30 @@ def _read(api, name, code=False):
         operationType='viewCode' if code else 'struct'))
 
 
-def _require_version(api, data):
-    if (data.get('ciVersionControl') != 1 or not isinstance(data.get('version'), str)
-            or not data['version'].startswith('ci1:')):
-        raise api.PSAPIError('服务端缺少 CI 版本保护；部署配套处理类并重新读取，未写入。')
+def _read_version(api, data, code):
+    version = data.get('version')
+    protocol = data.get('ciVersionControl')
+    if type(protocol) is int and protocol == 1 and isinstance(version, str) and version.startswith('ci1:'):
+        return version
+    if type(protocol) is int and protocol == 2:
+        if (code and data.get('event') != 'Methods') or (not code and 'programExists' in data):
+            raise api.PSAPIError('CI 结构和 Methods 需要各自的原始快照。')
+        return native_version(api, data, 'programExists' if code else 'exists')
+    raise api.PSAPIError('CI 版本或程序状态无效，请核对读写端部署与原始快照。')
 
 
 def _snapshot(api, args, code):
     path = (Path(args.snapshot).resolve() if args.snapshot else
             Path(str(Path(args.file).resolve()) + '.snapshot.json') if code and args.file else
-            _code_index(api, args.name) if code else _path(api, 'ci', args.name))
+            snapshots.resolve(api, _code_index(api, args.name)) if code else _path(api, 'ci', args.name))
     if not path.is_file():
         raise api.PSAPIError('缺少 CI 原始快照：先 ci struct/view-code，或使用 --snapshot。')
     try:
-        data = json.loads(path.read_text('utf-8-sig'))
+        data = snapshots.read(api, path, args.file if code else None)
     except (ValueError, OSError) as exc:
         raise api.PSAPIError(f'无法读取 CI 快照：{path}') from exc
     if not isinstance(data, dict) or any(data.get(k) != v for k, v in _context(api, 'ci', args.name).items()):
         raise api.PSAPIError('CI 快照的环境、服务器、节点、账号或名称不符。')
-    _require_version(api, data)
     if data.get('artifactKind') != ('code' if code else 'structure'):
         raise api.PSAPIError('CI 写入需要对应的结构或 Methods 代码快照。')
     if code and (data.get('event') != 'Methods' or not isinstance(data.get('peoplecode'), str)
@@ -59,6 +65,9 @@ def _conflict(api, args, error, code):
             data = _read(api, args.name, True)
             paths.extend(map(str, _save_text(api, 'ci', args.name, data, 'code',
                 data.get('peoplecode') or '', prefix, event='Methods')))
+            if args.op == 'modify-code':
+                from edit_merge import compare_file
+                paths.append(compare_file(api, args.file, _snapshot(api, args, True), data))
     except Exception as exc:
         paths.append('最新状态读取失败：' + str(exc))
     raise api.PSAPIError(str(error), code=409,
@@ -71,13 +80,13 @@ def handle(api, args):
     if args.op in ('struct', 'exists', 'view-code'):
         data = (_read(api, args.name, code) if args.op != 'exists' else
                 api._api_call(ENDPOINT, dict(kind='ci', name=args.name, operationType='exists')))
-        _require_version(api, data)
+        _read_version(api, data, code)
         if args.op == 'struct':
             path = _save(api, 'ci', args.name, data)
             result = dict(data, **_context(api, 'ci', args.name), artifactKind='structure', snapshotPath=str(path))
         elif code:
             file, sidecar = _save_text(api, 'ci', args.name, data, 'code', data.get('peoplecode') or '', event='Methods')
-            _save(api, 'ci', args.name, data, _code_index(api, args.name), 'code', event='Methods')
+            _save(api, 'ci', args.name, data, _code_index(api, args.name), 'code', indexed=True, event='Methods')
             result = dict(data, **_context(api, 'ci', args.name), artifactKind='code', event='Methods',
                           cachePath=str(file), snapshotPath=str(sidecar))
         else:
@@ -87,10 +96,12 @@ def handle(api, args):
     if args.op not in WRITES:
         raise api.PSAPIError('Unsupported CI command.')
     original = _snapshot(api, args, code)
+    expected = _read_version(api, original, code)
+    if expected is None and args.op not in ('create', 'modify-code'):
+        raise api.PSAPIError('原始快照中目标不存在，此操作需要已存在的定义或 Methods。')
     project, _ = ops._project(api, args)
     before = _read(api, args.name, code)
-    _require_version(api, before)
-    if before['version'] != original['version']:
+    if _read_version(api, before, code) != expected:
         _conflict(api, args, api.PSAPIError('CI 已在原始快照之后被修改。', code=409), code)
     if args.op == 'create' and before.get('exists'):
         raise api.PSAPIError('CI 已存在；尚未创建。')
@@ -98,7 +109,7 @@ def handle(api, args):
     if not code and args.op != 'create' and not patch:
         raise api.PSAPIError('未提供 properties/collections 补丁。')
     payload = dict(kind='ci', name=args.name, operationType=WRITES[args.op],
-                   expectedVersion=original['version'], dryRun=args.dry_run, **patch)
+                   expectedVersion=expected, dryRun=args.dry_run, **patch)
     if code:
         payload['expectedCode'] = original['peoplecode']
         if args.op == 'modify-code':
@@ -124,8 +135,11 @@ def handle(api, args):
         result['snapshotPath'] = str(backup)
     if not args.dry_run:
         after = _read(api, args.name, code)
-        _require_version(api, after)
-        if after['version'] != result.get('version'):
+        observed = _read_version(api, after, code)
+        saved = result.get('version')
+        if (type(saved) is not type(observed) or saved != observed
+                or result.get('ciVersionControl') != after['ciVersionControl']
+                or ('version' in result) != ('version' in after)):
             _conflict(api, args, api.PSAPIError('CI 在保存后再次被修改；需核实当前状态。', code=409), code)
         if code:
             if args.op == 'delete-code':
@@ -134,6 +148,7 @@ def handle(api, args):
             elif (not after.get('programExists') or
                   api._peoplecode_signature(after['peoplecode']) != api._peoplecode_signature(payload['peoplecode'])):
                 raise api.PSAPIError('Methods 正文独立回读不符。')
+            ops._verified_code_state(result, before, after)
         else:
             ops._verify(api, after, patch, args.op == 'delete-item')
         ops._register(api, project, 42 if code else 32,

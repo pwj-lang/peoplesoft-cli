@@ -1,6 +1,51 @@
 # Page、Component 与页面结构
 
+增量新增和修改普通控件时，CLI 取原始结构快照、当前回读和[写端声明](01-auth-api.md#服务端能力)中最低的 `controlPropertyVersion`。旧版列表接口沿用结构版本检查。新协议下写端版本未知时停止。新增 Grid 和 Scroll Area 走结构写入流程。已有 Grid 和 Group Box 的固定标题可以单独修改。
+
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
+2.1.0 中，增量新增 Edit/DDL 缺省 left=80、top=20、宽120、高20；省略 right/bottom 时按最终 left/top 计算。负坐标及反向矩形在保存前拒绝，自动标签坐标不低于0。此修复不扩大控件类型/属性范围。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
+
+## page diff
+
+```powershell
+python scripts/peoplesoft_api.py page structure MY_PAGE --output page.json
+# 编辑 page.json，保留旁边的快照和已有映射
+python scripts/peoplesoft_api.py page diff MY_PAGE page.json
+python scripts/peoplesoft_api.py page diff MY_PAGE --file page.json --delete-unlisted --json --output preview.json
+```
+
+输入使用 `page structure` 格式。已有页面按与 `apply` 相同的逻辑解析 `.map.json` 和 `pnlFldId`。控件按原生 ID 比较，新增控件使用独立逻辑 id 和 `new: true`。可查看页面属性、控件位置顺序、raw、ext、cntrldata 和 btndata 的变更。插入或移除控件引起的整体顺延不计为逐个移动。未列的已有控件会阻止同步，明确指定 `--delete-unlisted` 才显示为计划删除。新建预览用 `page structure SOURCE --name TARGET --output page.json` 后接 `page diff TARGET page.json --create`。
+
+自动核对同名 `.snapshot.json`，也可指定 `--snapshot`。无快照时允许比较，真正应用仍需原始快照。比较读取完整定义，必要时通过只读 SQL 验证变更中的记录引用。正常差异返回 0，过期快照、未知或重复控件、受阻的变更返回 1。未支持的回放控件类型会单列说明。预览不调用 `applyStructure`，不会重写快照、映射或收据。需要验证实际回放时另用 `page apply --dry-run`。
+
+## page apply 结果与恢复
+
+`--json` 在标准输出给出单个结果。`--output` 指定写入同一结果的文件。若路径与原稿、快照、映射、收据或配置冲突，提交前即停止并保留原文件。先看退出码，再看 `status`、`saved`、`readbackVerified` 和 `projectRegistered`。`registered` 与 `projectRegistered` 一致。
+
+| 状态 | 退出码 | 处理 |
+|---|---|---|
+| `success` | 0 | 页面已保存、独立回读并确认工程登记 |
+| `dry_run` | 0 | 预演已回滚，未登记 |
+| `partial_success` | 1 | 页面已保存。保留现有收据、映射、快照，按 `recovery` 核对未完成的回读、文件写入或登记 |
+| `failed` | 1 | 未提交。核对文件、对象键、工程和原始版本 |
+| `unknown` | 1 | `saved=null`，提交结果不明。先回读服务器，禁止自动重发 |
+
+结果文件写入失败时以标准输出中的 `outputError` 为准，退出码为 1。`registrationPending=true` 表示登记尚未确认，网络中断时服务端可能已经完成插入。先独立检查页面版本、控件和工程。
+
+```sh
+python -B scripts/peoplesoft_api.py page struct MY_PAGE --json
+python -B scripts/peoplesoft_api.py project struct MY_PROJECT --output project-before.json
+```
+
+确认保存的是预期页面、工程正确且类型 5 的成员确实缺失时，单独补登记。成员已存在时先核对 Copy、Upgrade on、Done off 和比较状态，遇到其他迁移意图先查清原因。不要重发 `page apply`。
+
+```sh
+python -B scripts/peoplesoft_api.py project insert-item MY_PROJECT --object-type 5 --value1 MY_PAGE --action Copy --upgrade on --snapshot project-before.json
+python -B scripts/peoplesoft_api.py project validate MY_PROJECT --json
+```
 
 ## 2.0.1：整页结构导出与回放
 
@@ -13,6 +58,8 @@ python scripts/peoplesoft_api.py page apply COPY_PAGE --file ./copy-page.json --
 python scripts/peoplesoft_api.py page apply COPY_PAGE --file ./copy-page.json --create --project MY_PROJECT
 ```
 
+`page structure` 每次另存工作副本。显式 `--output` 需要新文件名。新格式快照保留原始目标结构，发生 409 时可比较基线、本地和当前结构，控件由人工合并。`page apply` 成功回读后另存 `savedFilePath` 和 `savedSnapshotPath`，从这个新文件继续编辑。原稿、原快照均保留。`mappingPath` 和 `receiptPath` 指向本次提交的映射和回执，回读失败时不会推进编辑版本。
+
 导出同时生成绑定目标 Page、环境、服务器和账号的 `.snapshot.json`，也可显式传 `--snapshot`。保存使用原始版本，写前核对不替换基线；428/409 保留原稿。同步已有页先导出该目标页，再修改文件；仅明确的 `--delete-unlisted` 删除文件未列出的既有控件。
 
 结构保留 `page` 与 `fields[]`，控件以稳定逻辑 `id` 标识，并可含 `raw/ext/cntrldata/btndata`。省略既有子块时保留其值。保存后持久保存带完整上下文的 `.map.json` 和 `.receipt.json`，继续编辑时保留这些文件；源 PNLFLDID 与新分配原生 ID 不能混用。PARENTPNLFLDID / PAGEPNLFLDID 是目标派生引用，客户端剥离、服务端拒绝外带源值，并按目标生成。
@@ -23,9 +70,9 @@ python scripts/peoplesoft_api.py page apply COPY_PAGE --file ./copy-page.json --
 
 ## 2.0.0-dev.6：Page 原始快照与第7批属性（2026-10-27）
 
-所有 Page 写入都必须使用读取时的 `expectedVersion`，包括新建、页面属性、控件新增/修改/删除及 Activate 修改/删除。`struct` 返回 `exists`、`version`、`pageVersion`；`pageVersionControl=1` 表示并发保护。不存在名称也先读结构再创建。令牌覆盖16个Page表和Activate存在性/正文；写入在PCM/PDM和已有页面行锁内比较，缺版本返回应用码428、冲突409。原生PDM缓存与Page VERSION同步维护。版本保护针对数据库已保存状态，不读取或保存AD内存草稿，也不提供历史回滚。
+Page 属性、控件和已有页 applyStructure 使用 PSPNLDEFN.VERSION。Activate 独立使用该事件的 PSPCMPROG.VERSION。Component 按组件名和 Market 读取 PSPNLGRPDEFN.VERSION，组件、Record、Field 级事件分别取各自程序的版本。两个协议标记分别为 pageVersionControl=2、componentVersionControl=2。
 
-CLI `page struct` 自动保存绑定环境、服务器、节点、账号及页面名的原始快照，也可 `--output` 另存并在写入时指定 `--snapshot`。写前读取当前状态只核对，不自动替换原始令牌；冲突下载到新文件，保留原稿与原快照。写后独立回读，成功登记工程；回读/登记失败明确报告已提交状态。
+CLI `page struct` 自动保存绑定环境、服务器、节点、账号及页面名的原始快照，也可 `--output` 另存并在写入时指定 `--snapshot`。写前读取当前状态只核对，不自动替换原始版本；冲突下载到新文件，保留原稿与原快照。写后独立回读，成功登记工程；回读/登记失败明确报告已提交状态。
 
 本批新增12个属性，要求 `controlPropertyVersion>=7`；其余已验证能力保留。仅支持已研究的Edit/DDL属性，未知请求拒绝，未指定的未知位保留。其他控件可读取原始元数据，未验证的开关语义不输出；新增/修改/删除控件只开放Edit/DDL，新增只支持level0，`editSize`写入及层级调整暂不开放。
 
@@ -56,7 +103,7 @@ python scripts/peoplesoft_api.py page modify-code MY_PAGE --file <Cached文件> 
 python scripts/peoplesoft_api.py page delete-code MY_PAGE --snapshot <view-code输出的Snapshot文件> --project MY_PROJECT --dry-run
 ```
 
-直接API同样必须带 `"expectedVersion":"<原struct/viewPeopleCode返回的version>"`；下文早期请求示例需补该字段才能写入。旧客户端无法绕过服务端保护。PANWX25/8.60.10已通过65项接口/并发检查、14项原始AD差异的16表对照、CLI结构/代码流程及Postman17请求19断言。本批没有新增GUI/PIA验收，不把数据库对照当成完整设计器或运行验收。以后每批10–20属性，先证据、再实现和独立验证，未确认属性不纳入支持范围。
+直接API同样必须带 `"expectedVersion":1911`；下文早期请求示例需补该字段才能写入。旧客户端无法绕过服务端保护。PANWX25/8.60.10已通过65项接口/并发检查、14项原始AD差异的16表对照、CLI结构/代码流程及Postman17请求19断言。本批没有新增GUI/PIA验收，不把数据库对照当成完整设计器或运行验收。以后每批10–20属性，先证据、再实现和独立验证，未确认属性不纳入支持范围。
 
 公共认证与响应见 [安装说明](01-auth-api.md#公共调用规则)。
 
@@ -86,6 +133,8 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_PAGE_DEFN.v1/
 | `viewPeopleCode` / `modifyPeopleCode` | 读取/修改 Activate；修改拒绝空白正文 | `pageName`；修改加 `peoplecode` |
 | `deletePeopleCode` | 真正删除 Activate 程序，保留 Page | `pageName`、`expectedCode`；可选 `dryRun` |
 
+2.1.0 的服务端通过一次原生记录更新保存 `modifyPageProps` 的 `descr` 和 `comment`。两者跟随登录语言，可分别修改。切换语言后重新读取结构和版本。验收时在两种语言的 AD 中打开 Page Properties，分别核对 Language、Description 和 Comments。旧版服务端可能直接更新基准描述。
+
 ## 请求体参数
 
 | 参数 | 类型 | 必填 | 说明 |
@@ -99,8 +148,8 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_PAGE_DEFN.v1/
 {
   "pnlName": "JOB_DATA1",
   "controlPropertyVersion": 7,
-  "pageVersionControl": 1,
-  "version": "p1:...",
+  "pageVersionControl": 2,
+  "version": 1911,
   "descr": "Job Data",
   "descrLong": "...",
   "pnlType": "standard",
@@ -346,6 +395,8 @@ python scripts/peoplesoft_api.py page del-control <page> --pnl-fld-id 7
 
 struct 的 hasPeopleCode 只描述正文是否非空，不能证明原生程序不存在。viewPeopleCode 的 programExists 检查原生程序；modify-code 拒绝空白正文并自动独立回读，编译失败或回读不一致报错。空 Page 的字段列表和 fieldCount 都为 0。
 
+`page modify-code ... --project MY_PROJECT` 回读通过后登记 Page（类型 5）与 Activate（类型 44，键 ID 为 9、12、0、0，值为页面名、Activate、空、空）。仅有类型 5 时 AD 导出会漏掉程序。老服务端未提供程序工程键时，CLI 从独立回读核实页面名、事件和程序存在性。服务端返回了错误的键时停止登记，先查写后现状。
+
 page delete-code 真正删除 Activate，保留 Page/控件；删除后原生不存在，并按完整键登记 Project Delete 标记。C_AI_PF1010 关闭重开 AD 后 Activate 恢复普通字重。流程见 [真正删除](development-standards.md#peoplecode-真正删除)。
 
 ## Component 接口
@@ -375,7 +426,7 @@ python scripts/peoplesoft_api.py component remove-page MY_COMPONENT --page-name 
 
 ### Component 属性与原始快照（PANWX25 / PeopleTools 8.60.10）
 
-`component struct` 保存绑定环境、服务器、用户、Component 和 Market 的原始快照；`view-code` 保存带程序键的代码快照。修改属性、修改或删除程序必须使用相应原始 `expectedVersion`。缺少版本返回 428，过期返回 409；CLI 保留原稿与原快照，另存最新结构且不自动重试。服务端在 PCM、PGM 锁内检查快照，版本包括 Component 表、页面关联、翻译及脚本行与该 Market 的 Component PeopleCode 原生版本。它不读取 AD 内存草稿，也不提供历史回滚。旧客户端写入会被新版处理类拒绝；须同时部署新版 CLI 和服务端工程。
+`component struct` 保存绑定环境、服务器、用户、Component 和 Market 的原始快照；`view-code` 保存带程序键的代码快照。修改属性、修改或删除程序必须使用相应原始 `expectedVersion`。缺少版本返回 428，过期返回 409；CLI 保留原稿与原快照，另存最新结构且不自动重试。服务端在 PCM、PGM 锁内检查快照。结构和页面关联按组件名、Market 取 PSPNLGRPDEFN.VERSION。组件、组件记录或组件字段事件按完整程序键取 PSPCMPROG.VERSION。它不读取 AD 内存草稿，也不提供历史回滚。旧客户端写入会被新版处理类拒绝；须同时部署新版 CLI 和服务端工程。
 
 `modify-props` 是局部修改，未指定的属性保留。支持 Description (`--descr`)、Comments (`--comment`)、Search record (`--search-record`)、Add search record (`--add-search-record`)，以及 `--allow-add`、`--allow-update`、`--allow-update-all`、`--allow-correction`（各 0/1）。`--page-name` 精确定位既有 Page，可同时设置 `--hidden`、`--item-label` 和 `--folder-tab-label`。Description 和 Item Label 最长 30 字符，Folder Tab Label 最长 18 字符；非空搜索记录必须存在。
 
@@ -484,7 +535,7 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_COMPONENT_DEFN
 | `pnlGrpName` | string | **是** | Component 名称 |
 | `market` | string | 否 | 市场，默认 `"GBL"` |
 | `operationType` | string | 否 | 默认 `"struct"`，可选 `"structDeep"`、`"modifyComponentProps"`、`"createComponent"`、`"modifyComponent"`、`"viewPeopleCode"`、`"modifyPeopleCode"`、`"deletePeopleCode"` |
-| `expectedVersion` | string | 所有写入必填 | 读取时保存的原始 `c1:` 版本；不能取写入前最新版本替换旧快照 |
+| `expectedVersion` | integer / null | 所有写入必填 | 对应 Component/Market 或完整事件键的原始数字版本 |
 | `recordName` | string | 否 | view/modify/delete 时指定 Record 名（Component Record 级或 Component Record Field 级） |
 | `fieldName` | string | 否 | view/modify/delete 时指定 Field 名（Component Record Field 级） |
 | `event` | string | 否 | view/modify/delete 时指定事件名（如 `PreBuild`、`RowInit`、`FieldChange`） |
@@ -632,7 +683,7 @@ Key: PNLGRPNAME + MARKET
 | SEARCHRECNAME | char(15) | 搜索记录 |
 | ADDSRCHRECNAME | char(15) | 添加搜索记录 |
 | SEARCHPNLNAME | char(18) | 搜索页面 |
-| FLUIDMODE | number(1) | Fluid 模式 |
+| fluidMode | number(1) | 结构查询从 PNLUSE 的 16384 位派生，不能当作独立列写入 |
 | LAYOUTMODE | number(1) | 布局模式 |
 | DISABLESAVE | number(1) | 禁用保存 |
 | FORCESEARCH | number(1) | 强制搜索 |
@@ -740,3 +791,25 @@ python scripts/peoplesoft_api.py component delete-code MY_COMPONENT --market GBL
 ```
 
 Component 的 view/modify/delete 均使用同一个 market；指定 field 必须指定 record。省略 `--dry-run` 执行删除；支持 `--output`。快照、原生检查与迁移完整键见 [删除流程](development-standards.md#peoplecode-真正删除)。
+
+## 已有控件的固定标签
+
+本地两版的 `mod-control` 已核 Classic 编辑框、下拉框和 Classic / Fluid 网格的固定文字。按页面、PNLFLDID 和登录语言定位固定标签，首次翻译保留基准几何字段。先核目标控件的标签类型，切换语言后重取快照。普通页属性、继承标签和控件固定文字分别检查。
+
+## 已有控件引用的字段标签
+
+Classic Edit Box、Drop-Down List Box 的 `struct`、`find` 和修改标签回读按登录语言解析 `labelText`。固定文字取控件文本。RFT 短名、长名按 `USEDEFAULTLABEL` 取默认标签或指定的 `LABEL_ID`，再用 Field 的当前语言短名、长名。AD 显示的末尾冒号由 `noColon` 控制。原始快照中的 `LBLTEXT` 可能仍是旧值，保留它供结构比对。改过 Field 标签后要重读 Page，旧版本可能已失效。
+
+## 网格标题和 Fluid 页面
+
+先取当前登录语言的 `page struct <page> --full --json`。以 `pnlFldId` 区分网格本身、列、分组框和内部编辑框。普通和完整查询均有 `fluidMode`。用 `page find <page> --label-text "标题"` 核对显示值。
+
+- 网格或分组框已有 `LBLTYPE=1` 时，用 `page mod-control <page> --pnl-fld-id <id> --label-text "新标题" --project <project>`。只传标题，最多 60 个字符。切换语言后重新读取。单独修改标题不会调整列、消息来源或布局。
+- 分组框 `FIELDTYPE=2` 也可继承字段标签。`LBLTYPE=2` 取短名，`3` 取长名。根据 `USEDEFAULTLABEL` 选择默认或指定的 `LABEL_ID`。以 `labelText` 和 `find` 核对显示值，保留原始 `LBLTEXT`。不能通过 `mod-control` 当作固定标题覆盖。改字段标签前先查其他引用。
+- 长编辑框、PeopleCode 操作、工具栏操作（`FIELDTYPE=6/12/14`）的字段标签也按上述规则解析。用 `labelText` 核对当前语言。PIA 中的图标按钮可能把文字放在图片的 `alt` 中，链接也可能直接显示文字。`find --label-text` 同时匹配显示文字和 Label ID，例如“值”的 ID 为 `VALUE`，按英文搜到它时仍须核对返回的 `labelText`。本项只扩展查询。
+- `LBLTYPE=7` 引用消息目录。按完整的 `GRDLBLMSGSET` 和 `GRDLBLMSGNUM` 解析。基准语言取主表，其他语言缺译时回退。不要把显示结果填回原始 `LBLTEXT`。修改消息会影响其他引用，要单独明确范围。
+- Fluid 的描述和备注用 `modify-props`。结构写入可以保留仅绑定记录的分组框和已有 Fluid 编辑框的负坐标。仅改译文优先单项修改。非基准语言下整页 `apply` 会写入页面和多个控件的语言行，即使部分文字没有变化。
+
+### 代码及深层结构的 JSON 输出
+
+`page view-code --json` 和 `component view-code --json` 返回原生版本、正文、cachePath 及 snapshotPath。仍然生成同一组编辑稿和快照。省略 --json 时保留文本输出。`component structDeep --json` 和 `component struct --deep --json` 返回层级、记录、字段树。核对页面关联顺序和页签用普通 struct。

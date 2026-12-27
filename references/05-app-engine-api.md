@@ -1,16 +1,37 @@
 # AE 定义
 
+各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
+
 读写分离部署：查询使用 `C_META_DATA_READ` 的对应 `AI_READ_*` URI，写入使用 `C_META_DATA_WRITE` 的原 `AI_OPER_*` URI；处理类分别位于 `C_META_DATA_PKG:MetaData:Read`、`:Write`。CLI 在 split 环境自动选择，完整映射及许可权配置见 [安装与读写分离](01-auth-api.md#读写分离2026-10-30)。下文参数/版本契约继续适用；旧混合 URI 的读取示例须改用对应 Read URI。
 
 公共认证与响应见 [安装说明](01-auth-api.md#公共调用规则)。
 
 通过 Integration Broker REST 接口查看和操作 PeopleSoft Application Engine 定义。
 
-## 原始版本与 CLI 快照（2026-10-29）
+## 结构读取与登录语言
 
-所有写入均要求读取时的 `expectedVersion`，包括创建、Section/Step/Action 新增与删除、SQL/PeopleCode 修改、程序删除和 State/Temp 关联。`struct`、`viewSQL`、`viewPeopleCode` 返回 `version`（`ae1:` 前缀）和 `aeVersionControl=1`。不存在的 AE 也先 `struct` 后创建；缺版本返回 428，旧版本返回 409。
+动作读取依赖视图 `PS_C_AE_ACTION_SEQ`。若双语均报 400，先检查当前属主是否有有效视图，再对照 `C_AE_ACTION_SEQ` 的视图 SQL 和实际结果。两台本地机中 H、W、D、P、S、C、M、N 顺序为 1 至 8。导入 Record 和 SQL 定义后仍需核对数据库对象。仅缺失时按已核对的定义单独创建。
 
-版本涵盖 AE 属性、语言、全部 Section 版本、Step、Action、消息参数、State/Temp 关联及绑定的 SQL/PeopleCode 原生版本。服务端在 AEM/AES/PCM/SRM 锁内比较与保存，内部写方法不再提前提交；失败回滚，读取期间变化返回 409。此机制保护数据库已保存定义，不包含 AD 内存草稿，也不提供历史版本库或自动回滚。
+本地 8.55 和 8.60 已更新读取类。程序头按 `AE_APPLID` 读取，`descr` 和 `comment` 分别来自 `DESCR` 和 `DESCRLONG`。登录非基准语言时由原生 Record 解析 `PSAEAPPLLANG`，无语言行回退基准值。Section、Step、Action 的描述需单独核对。新建使用 `ae create`。2.1.0 随包工程已包含读取修订和下面的修改入口。
+
+## 修改已有程序头
+
+```powershell
+$s = python scripts/peoplesoft_api.py ae struct MY_AE --json | ConvertFrom-Json
+python scripts/peoplesoft_api.py ae modify MY_AE --descr "月末核对" --snapshot $s.snapshotPath --project MY_PROJECT --dry-run --json
+```
+
+确认 `language`、`descr`、`comment` 和工程键后，用相同快照去掉 `--dry-run` 提交。预演不改版本或登记工程。实际保存后 CLI 回读并登记类型 33 的程序键，新快照见 `structureSnapshotPath`。所有语言共用 `PSAEAPPLDEFN.VERSION`，Section 版本保持不变。
+
+直接调用 `modifyApplicationEngine` 传 `aeId`、原始数字 `expectedVersion`、可选布尔 `dryRun`，以及至少一个文本字段。`descr` 最长 30 个字符，`comment` 需先按 CommonUtil EscapeJSON 转义，CLI 直接接收原文。操作限定程序头，不能传语言、Section、正文文件或 JSON null。缺版本返回 428，旧版本返回 409，需先核对原稿。
+
+基准语言更新主行，非基准语言只写当前 `PSAEAPPLLANG`。首次补译时未传列继承基准文本，以后省略保留该译文。显式传空字符串会清空该列。双机 AD 实测清空译文描述后显示空白。命令行需保留空参数，可用 `--descr=`。
+
+## 数据库版本与 CLI 快照
+
+AE 结构的 `version` 来自 PSAEAPPLDEFN。按名插入 Section 还需原始 `expectedSectionVersion`，新名称传 null。修改 Section 下的 Step 或 Action 用该 Section 的 PSAESECTDEFN.VERSION，Market、DBType 和生效日共同确定明细。
+
+SQL 正文按实际绑定的 PSSQLDEFN（SQLTYPE=1）校验。PeopleCode 单独校验该 Action 的 PSPCMPROG.VERSION。删除 Section、Step 或 Action 同时提交该范围原始正文版本表 `expectedBodyVersions`，键为 Step|ActionType，无正文时传空对象。结构改动同时推进 AE 主版本，已打开的旧 AD 窗口会收到 AEM (3,1)。
 
 CLI 结构快照绑定环境、服务器、节点、账号和 AE；代码/SQL 快照再绑定 Section、Market、DBType、EffDt、Step，SQL 还绑定 Action。`modify-code` / `modify-sql` 使用输入文件旁的 `.snapshot.json`，也可显式 `--snapshot`；`delete-code` 使用对应代码快照。409 另存最新结构，保留原稿及原快照，不自动取新版本重试。写后独立回读并登记完整工程键；登记失败只补登记。
 
@@ -59,7 +80,7 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_APP_ENGINE.v1/
 |------|------|------|------|
 | aeId | string | **是** | Application Engine 的唯一标识 |
 | operationType | string | **否** | 操作类型，默认为 `struct` |
-| expectedVersion | string | 写入必填 | 前次读取的原始 version；包括 dryRun |
+| expectedVersion | integer / null | 写入必填 | 对应保存单位的原始数据库版本，新建或首次保存正文传 null |
 
 ## operationType 参数说明
 
@@ -67,6 +88,7 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_APP_ENGINE.v1/
 |---------------|------|
 | struct | **默认**，返回 AE 的完整结构（基本信息 + Main Section + 所有 Step 和 Action） |
 | createApplicationEngine | 创建一个新的 AE |
+| modifyApplicationEngine | 按会话语言修改已有程序头，使用程序版本，支持 dryRun |
 | insertSection | 添加一个 Section |
 | insertStep | 添加一个 Step，可附带插入 Actions |
 | insertAction | 添加一个 Action |
@@ -376,3 +398,11 @@ python scripts/peoplesoft_api.py ae delete-code MY_AE --sectionid MAIN --market 
 ```
 
 必须核对完整 Section 版本；本命令保留 PeopleCode Action。省略 `--dry-run` 执行删除；支持 `--output`。原生七项键与四位置 Project 复合键不同，使用 [删除流程](development-standards.md#peoplecode-真正删除)，不要直接手工登记。
+
+## 新建后的工程核对
+
+程序头为 33，逐个实际 Section 还应有类型 34 的 `AE_APPLID + AE_SECTION`。核对 `struct` 和工程清单，原生导出应同时出现 AEM 与相应的 AES。只有程序头时先核实写类版本并补登记遗漏的节，避免重复创建程序。两版实测 Section、Step、Action 的结构说明在切换语言后相同。
+
+### 空节回读
+
+读类按实际 Fill 行数返回节明细与步骤。没有步骤时 steps 是空数组。新建空节及删除最后一步后的结果均按此检查。若收到没有 stepId 的空对象，请核对读类部署。
