@@ -32,7 +32,6 @@ TABLES = {
 SUBKEYS = {
     (0, 2): ((1, 2), 'PSRECFIELD', 'RECNAME FIELDNAME'),
     (2, 2): ((6, 102), 'PSDBFLDLABL', 'FIELDNAME LABEL_ID'),
-    (25, 3): ((48, 49, 50), 'PSMSGCATLANG', 'TO_CHAR(MESSAGE_SET_NBR) TO_CHAR(MESSAGE_NBR) LANGUAGE_CD'),
 }
 PROGRAMS = {8: (1, 2, 12), 9: (3, 4, 5, 12), 42: (74, 12), 44: (9, 12),
             46: (10, 39, 12), 47: (10, 39, 1, 12), 48: (10, 39, 1, 2)}
@@ -114,6 +113,10 @@ def _parse(api, row):
     if any(type(v) is not int or v < 0 for v in (kind, *ids)) or not all(isinstance(v, str) for v in raw):
         raise ValueError('需要类型和四组完整的原生 ID/Value')
     key = api._project_item_key(row)
+    # ID 50 holds the optional message-set description. Keep the full row for
+    # snapshot comparison, but identify the message by its two numeric keys.
+    if kind == 25 and ids == (48, 49, 50, 0) and not key[4][1]:
+        key = key[:3]
     size = sum(bool(value) for _, value in key[1:])
     if not size or any((i <= size) != bool(value) or bool(oid) != bool(value)
                        for i, (oid, value) in enumerate(key[1:], 1)):

@@ -204,6 +204,8 @@ CLI 的 `ae create/insert-section/insert-step/insert-action --file definition.js
 
 ### 7. modifySQL — 修改 SQL
 
+`ae modify-sql` 对 SQL 正文自动请求[与 AD 对齐的格式](04-sql-defn-api.md#与-ad-对齐的正文格式)。服务端确认 `sqlTextFormatVersion=1` 时，按格式处理后的预期正文逐字回读核对。保留 Meta-SQL、字面量和行注释结束符，原始文件及版本快照不变。
+
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | sectionId | string | **是** | — |

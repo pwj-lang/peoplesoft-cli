@@ -694,7 +694,7 @@ Key: PNLGRPNAME + MARKET
 | INCFOOTER | number(1) | 包含页脚 |
 | INCSIDE | number(1) | 包含侧栏 |
 | INCSEARCH | number(3) | 包含搜索 |
-| COMP_TYPE | number(3) | 组件类型 |
+| COMP_TYPE | number(3) | 组件类型。2.1.2 随包工程按 ToolsRel 8.55 分支编译，8.54 返回省略 compType，创建和修改时请省略该键 |
 | SHOWTBAR | number(2) | 显示工具栏 |
 | PRIMARYACTION | number(3) | 主操作 |
 | DFLTACTION | number(5) | 默认操作 |

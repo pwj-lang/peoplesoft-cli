@@ -14,7 +14,7 @@
 | `C_COMMONS_PKG` | 工程包含 `CommonUtil`、`HttpServer:ServerUtil`、`Login:Login`、`JavaReflect` 等所需类；该根包的其他业务类不因此自动进入工具交付 |
 | `C_JSON_API` | Core 构造器、工厂与 JSONWriter，接口及 NativeApi、CustomApi、JavaApi 实现。完整工程交付 35 个运行类 |
 
-工程还包含服务/操作、URI、Handler/Routing、SQL 定义及实际使用的自定义 Record/Field，包括 `C_AI_SQLAUD` 审计记录。只引用未修改的标准 Field 不单独列入 Project；当前仅保留自定义 `C_AE_ACTN_TYPE` 的 Field 成员，审计记录使用的 8 个系统 Field 由目标系统已有定义提供。消息写入复用系统组件 `MESSAGE_CATALOG1` 及标准 `MESSAGE_CATALOG_CI`；旧目标缺少 CI 时只保留读取，见 [PeopleTools 兼容记录](peopletools-compatibility.md)。不复制系统定义，也不包含原自建 `C_META_MSG_LANG` 页面/组件/CI/程序。包清单中的 Copy / Delete 条目都具有迁移意义，不将 Delete 键视为垃圾删除。
+工程还包含服务/操作、URI、Handler/Routing、SQL 定义及实际使用的自定义 Record/Field，包括 `C_AI_SQLAUD` 审计记录。只引用未修改的标准 Field 不单独列入 Project；当前仅保留自定义 `C_AE_ACTN_TYPE` 的 Field 成员，审计记录使用的 8 个系统 Field 由目标系统已有定义提供。消息写入复用系统组件 `MESSAGE_CATALOG1` 及标准 `MESSAGE_CATALOG_CI`；旧目标缺少 CI 时只保留读取，见 [PeopleTools 兼容记录](peopletools-compatibility.md)。2.1.2 已加入 MESSAGE_CATALOG_CI 和同名 Methods 程序，组件由目标系统提供。若目标已有手工定义的同名 CI，升级前先核对映射和方法。核心工程仍不包含原自建 `C_META_MSG_LANG` 页面/组件/CI/程序。包清单中的 Copy / Delete 条目都具有迁移意义，不将 Delete 键视为垃圾删除。
 
 ## 请求入口
 

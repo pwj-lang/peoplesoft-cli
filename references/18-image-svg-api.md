@@ -2,7 +2,7 @@
 
 各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。
 
-SVG Image 使用 HTML 的读写入口和原生 Content 管理器，kind=image。版本来自 PSCONTDEFN（CONTTYPE=1，ALTCONTNUM=1）的 VERSION。clone 的 expectedSourceVersion 为源图原始数字，expectedVersion 为目标缺席时的显式 null。BLOB 指纹用来核对克隆内容。
+SVG Image 使用 HTML 的读写入口和原生 Content 管理器，kind=image。版本来自 PSCONTDEFN（CONTTYPE=1，ALTCONTNUM=1）的 VERSION。clone 的 expectedSourceVersion 为源图原始数字，expectedVersion 为目标缺席时的显式 null。BLOB 指纹用来核对克隆内容。2.1.2 随包工程的两个处理类调用 NativeAdapter.ImageBlobFingerprint，改用 Java 计算 SHA-256。四组图像的主图和翻译指纹与原实现一致。新旧处理类和公共适配器应随同一工程迁移。
 
 先在同一环境读取源 SVG 和不存在的目标，使用两份原始结构快照。原生 Content 管理器对 Image 返回空的 `ContStrData`。判断复制是否完整时，分别比较源和目标的 `blobFingerprint`、`translationBlobFingerprint`。这两个指纹的输入含不同的语言键和分段信息，不能互相比较来判断中英文图片字节是否相同。
 

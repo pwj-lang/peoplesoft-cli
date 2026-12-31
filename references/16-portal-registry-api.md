@@ -54,6 +54,8 @@ PANWX25 的 `C_META_FIX_20261216B` 已验证 CREF 创建和修改的 `properties
 
 ### 创建内容参考的磁贴默认值
 
+在 8.54.08 兼容工程上实际创建了隐藏的普通 CREF。独立回读得到 `IsVisible=false`，PSPRSMNUI.PORTAL_CREF_URLT 为 `NONE`。这个库没有 GROUPLET_AUTOSIZE 和 GROUPLET_HS_DISABL，因此 `crefGroupletDefaults=false`，后两项不写入。导航可见性由 `crefVisibility` 单独判断。
+
 PANWX25 自 2026-12-16 起，新建普通 CREF 同时初始化 `NuiData`。AD 在“产品”下方显示的第二个“URL 类型”默认为 `NONE`，“自动调整大小”和“禁用主热点”均为 `N`。主 URL 类型仍取 `CrefURLType`，已验证 `USCR` 和 `UPGE`。Folder、Link 及已有定义的修改不触发此初始化。
 
 ### 安全状态与组件URL（2026-11-02修复）

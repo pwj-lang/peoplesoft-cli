@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 import edit_snapshots as snapshots
+from sql_editor import expected_text
 from definition_types import OBJECT_TYPES
 
 ENDPOINTS = {"field": "AI_OPER_FIELD_DEFN.v1/", "record": "AI_OPER_RECORD_DEFN.v1/"}
@@ -297,7 +298,7 @@ def _check_created_indexes(api, patch, after):
                 or (found[0].get("comment") or "").strip() != index.get("comment", "").strip()
                 or [(f.get("fieldName"), str(f.get("ascDesc"))) for f in found[0].get("indexFields", [])] != expected):
             raise api.PSAPIError(f"索引 {key} 的类型、备注或键顺序回读不符。")
-    if patch.get("recordType") == 0 and any("Key" in f.get("fieldProperty", []) for f in patch.get("fields", [])):
+    if patch.get("recordType") in (0, 7) and any("Key" in f.get("fieldProperty", []) for f in patch.get("fields", [])):
         primary = [row for row in rows if row.get("indexId") == "_"]
         if len(primary) != 1 or primary[0].get("indexType") != 1:
             raise api.PSAPIError("主索引 _ 缺失或类型不符。")
@@ -467,14 +468,26 @@ def execute(api, args):
                              ensure_ascii=False, indent=2))
         return data
     dry = bool(getattr(args, "dry_run", False))
-    if dry and op not in ("delete", "delete-code", "delete-field", "delete-label"):
-        raise api.PSAPIError("--dry-run 仅用于删除。")
+    preview_alter = dry and kind == "record" and op == "alter"
+    if dry and not preview_alter and op not in ("delete", "delete-code", "delete-field", "delete-label"):
+        raise api.PSAPIError("--dry-run 仅用于删除或多实例临时表 alter。")
     before = _snapshot(api, args, kind, name)
-    project = args.project or api._active_project()
-    if not project:
-        raise api.PSAPIError("写操作需要 --project 或已确认的当前 Project。")
-    api._require_project(project)
+    project = args.project
+    if not preview_alter:
+        project = project or api._active_project()
+        if not project:
+            raise api.PSAPIError("写操作需要 --project 或已确认的当前 Project。")
+        api._require_project(project)
     payload = dict(identity, expectedVersion=before.get('version'))
+    if preview_alter:
+        # Older handlers could ignore a dryRun flag on buildRecord. Never probe by sending DDL.
+        import server_capabilities as capabilities
+        if before.get("recordType") != 7 or before.get("recordVersionControl") != 2 or args.file:
+            raise api.PSAPIError("alter --dry-run 仅预检多实例临时表，需原生版本的结构快照且不支持回填文件。")
+        report = capabilities.fetch(api)
+        if report is None or capabilities.value(report, "record", "alterTempInstancesVersion") != 1:
+            raise api.PSAPIError("服务端未确认支持多实例临时表预检，未发送 Alter 请求。")
+        payload["dryRun"] = True
     payload["operationType"] = ({"create": "createField", "modify": "modifyField", "delete": "deleteField", "delete-label": "deleteLabel"}[op]
                                  if kind == "field" else RECORD_OPS[op])
     if kind == "record" and op == "alter" and args.file:
@@ -558,6 +571,7 @@ def execute(api, args):
         if not text.strip(): raise api.PSAPIError("空白正文不能作为删除。")
         payload["peoplecode" if op == "modify-code" else "sqlText"] = api.json_escape(text)
         if op == "modify-sql":
+            payload["formatSqlForAD"] = True
             for k in ("market", "dbType", "effdt"):
                 if k in before["statement"]: payload[k] = before["statement"][k]
             if isinstance(payload.get("dbType"), int):
@@ -608,7 +622,16 @@ def execute(api, args):
             if native_version(api, fresh, "versionExists") != native_version(api, result, "versionExists"):
                 raise api.PSAPIError("写入结果与数据库结构版本回读不符。")
         items = []
-        if op.startswith("delete"):
+        if preview_alter:
+            tables = result.get("tables")
+            if (result.get("dryRun") is not True or result.get("changedTables") != 0
+                    or result.get("recordName") != name or fresh.get("version") != before["version"]
+                    or not isinstance(tables, list) or len(tables) < 2
+                    or any(not isinstance(t, dict) or t.get("status") not in ("PLANNED", "UNCHANGED")
+                           or t.get("tableName") != str(result.get("tableName")) + (str(i) if i else "")
+                           for i, t in enumerate(tables))):
+                raise api.PSAPIError("服务端未确认完整的多实例预检结果，请核对版本和物理状态。")
+        elif op.startswith("delete"):
             if result.get("deleted") is not (not dry) or result.get("dryRun") is not dry:
                 raise api.PSAPIError("服务端未确认删除状态，请检查当前对象。")
             if op == "delete-code":
@@ -661,14 +684,14 @@ def execute(api, args):
                 stmts = [s for s in actual.get("statements", []) if s.get("market") == payload.get("market") and
                          s.get("effdt") == payload.get("effdt") and
                          api._normalize_dbtype(str(s.get("dbType", ""))) == api._normalize_dbtype(str(payload.get("dbType", "")))]
-                if len(stmts) != 1 or stmts[0].get("sqlText") != text:
+                if len(stmts) != 1 or stmts[0].get("sqlText") != expected_text(api, text, result):
                     raise api.PSAPIError("View SQL 写后独立回读不符。")
                 _view_write_target(api, actual["statements"], stmts[0], result)
                 if any(i.get("objectType") == 65 for i in items):
                     raise api.PSAPIError("服务端将视图 SQL 错误登记为 Relationships；请部署修正后的 CoreOperRecordDefn。")
                 if not any(i.get("objectType") == OBJECT_TYPES["sql"] and i.get("objectValue1") == name and str(i.get("objectValue2")) == "2" for i in items):
                     items.append(_item(OBJECT_TYPES["sql"], name, "2"))
-                work, base = _save_text(api, kind, name, actual, "sql", text, statement=stmts[0])
+                work, base = _save_text(api, kind, name, actual, "sql", stmts[0]["sqlText"], statement=stmts[0])
                 result.update(savedFilePath=str(work), savedSnapshotPath=str(base))
         if not dry:
             try:

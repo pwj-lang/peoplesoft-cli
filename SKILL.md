@@ -3,11 +3,13 @@ name: ps-cli
 description: "查询、比较和维护 PeopleSoft 元数据。适用于 Application Designer 定义、PeopleCode、Integration Broker 服务、Project 迁移、部署核验及保存冲突排查。"
 license: "原创内容采用 MITNC-1.0（MIT + NO CLAUDE），明确排除 Anthropic。适用范围见 LICENSE 和 NOTICE.md"
 metadata:
-  version: 2.1.1
+  version: 2.1.2
   tags: [ps, peoplesoft, peoplecode, app-designer]
 ---
 
 # PeopleSoft 元数据维护
+
+**ps-cli 2.1.2 是唯一兼容 PeopleTools 8.54 的版本。后续版本不再进行 8.54 兼容性验证。** 目标为 8.54 时，固定使用 [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2) 的 CLI 和原生工程。
 
 通过 Integration Broker REST API 读取和维护 PeopleSoft 定义。先读[开发规范](references/development-standards.md)，再按任务查阅下方参考。命令从本目录执行，文件使用 UTF-8。参数以对应子命令的 `--help` 为准。
 

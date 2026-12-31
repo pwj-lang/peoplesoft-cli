@@ -1,5 +1,7 @@
 # SOAP / REST 服务与服务操作
 
+兼容工程按 PSOPERATION.IB_CONNAV 字典字段探测条件导航。8.54.08 读取 Operation 头时省略 ConNav，创建和修改也应省略。8.60.10 仍按数字读写。不要为旧版本补传 0。
+
 可从 [ps-admin](ps-admin.md) 调用本页的 `service` 和 `service-op` 命令。将示例中的 `python scripts/peoplesoft_api.py` 换为 `python -B scripts/ps_admin.py --environment ENV_NAME`，写入及预演保留明确的 `--project`。
 
 各动作的版本归属、空值和冲突码见[数据库版本与保存判定](native-definition-versions.md)。

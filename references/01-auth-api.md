@@ -2,7 +2,7 @@
 
 当前结构和交付范围见 [架构与交付边界](architecture.md)。下文按轮次给出的工程数量属于历史验收基线；安装以随包原生 XML / INI 的实际清单为准。
 
-MetaData API 是本项目的主要交付物之一。Agent 先把完整工程部署到目标 PeopleSoft，配置 Integration Broker、认证及权限，再使用 Skill / CLI 或其他 API 客户端；仅安装 Skill 不会自动部署服务端。主要开发版本为 PeopleTools 8.60（Oracle / 8.60.10 验证），其他版本含 8.54/8.55 按目标编译和功能验证；未验证不等于不支持，不以 8.57 划硬门槛。
+安装时先部署完整 MetaData API 工程，再配置 Integration Broker、认证及权限。主要开发基线为 Oracle / PeopleTools 8.60.10。PeopleTools 8.54 仅支持 ps-cli 2.1.2，后续版本不再验证 8.54。详见[兼容记录](peopletools-compatibility.md)。
 
 ## 读写分离（2026-10-30）
 
@@ -79,7 +79,7 @@ python scripts/peoplesoft_api.py capabilities --json
 
 | 分组 | 字段及含义 |
 |---|---|
-| record | `alterValues` 显式回填，`alterRecoveryVersion` 切表恢复协议版本，`optTrigDefault` 新建省略优化触发器时默认 N，`optionalFieldProperty` 新建字段可省略属性数组，`optionalFields` 修改可省略字段数组 |
+| record | `alterValues` 单表显式回填，`alterRecoveryVersion` 切表恢复协议版本，`alterTempInstancesVersion=1` [多实例临时表预检和追加列](06-record-defn-api.md#多实例临时表追加列)，`optTrigDefault` 新建省略优化触发器时默认 N，`optionalFieldProperty` 新建字段可省略属性数组，`optionalFields` 修改可省略字段数组 |
 | page | `controlPropertyVersion` 写端支持的最高增量控件属性版本 |
 | portal | `crefGroupletDefaults` 内容参考的磁贴默认值，`crefVisibility` 显式导航可见性 |
 

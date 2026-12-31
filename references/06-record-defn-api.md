@@ -180,7 +180,9 @@ Record 的审计选项（Record Audit）存储在 `PSRECDEFN.RECUSE` 字段。�
 
 新版 createTable 只创建缺席的物理表。目标表或者重建的恢复对象已存在时停止。PARTIAL_BUILD 表示已经建表，需核对索引。
 
-alterTable 在维护窗口执行。先检查外部外键、表/列授权、触发器、自定义约束和 Record 元数据以外的索引；存在时在 DDL 前拒绝。再建新结构和索引，将原表设为只读并复制数据，核对行数、物理列类型/可空性和索引。切换时原表更名为 PS_TMP<记录名>_B，新表 PS_TMP<记录名>_A 接管原表名。索引改名及验证成功后才删除旧副本。
+alterTable 在维护窗口执行。有编号实例时见[多实例临时表追加列](#多实例临时表追加列)。以下重建流程适用于普通表和没有实例配置及编号表的临时表。
+
+先检查外部外键、表或列授权、触发器、自定义约束和 Record 元数据以外的索引。存在时在 DDL 前拒绝。再建新结构和索引，将原表设为只读并复制数据，核对行数、物理列类型、可空性和索引。切换时原表更名为 PS_TMP<记录名>_B，新表 PS_TMP<记录名>_A 接管原表名。索引改名及验证成功后才删除旧副本。表空间取 Record 定义，索引使用 PSINDEX。
 
 Alter 默认值按 PeopleTools 规则处理：新字段显式请求值优先，其次是同一 Record 的物理源列，再次是 PSRECFIELDDB.DEFFIELDNAME 常量；未设置时字符字段填空格、数值字段填 0、可空日期/时间字段填 NULL。必填日期/时间无默认值或动态默认无法解析时，仅空表可继续；非空表必须提供显式值。显式值使用绑定参数和字段类型校验，百分号开头的字符值按字面量保存；空字符串拒绝。
 
@@ -211,7 +213,28 @@ Oracle DDL 会隐式提交。先用 `capabilities` 核对 `record.alterRecoveryV
 | `RECOVERY_REQUIRED` | 新请求在 DDL 前停止。按提示核对只读源表、暂存表、已改名的源表、已接管的新表和残留索引，不自动重试或删表 |
 | `DDL_COMPLETED` | DDL 已完成，后续响应失败。先独立核对物理状态 |
 
-模板表只在未配置实例且无编号实例表时允许 Alter 基表。实例配置为 Y 或已存在编号实例表时拒绝。表空间取 Record 定义，索引使用项目约定的 PSINDEX。
+### 多实例临时表追加列
+
+2.1.2 随包工程的写类声明 `record.alterTempInstancesVersion=1`。仅对 `RECTYPE=7` 且已有编号表的 Record 开放。维护窗口内暂停相关 AE 和其他写入，直至整组复核通过。Oracle DDL 隐式提交会释放锁，预检不会保留维护窗口。
+
+保存 Record 末尾新增字段后，先按逻辑 Record 名读取结构并预检。预检通过写接口执行，会短暂申请排他锁，不做 DDL，也不登记工程。CLI 在能力未知时拒绝发送预检请求。
+
+```powershell
+python -B scripts/peoplesoft_api.py capabilities
+$rec = python -B scripts/peoplesoft_api.py record struct MY_TMP --json | ConvertFrom-Json
+python -B scripts/peoplesoft_api.py record alter MY_TMP --snapshot $rec.snapshotPath --dry-run
+```
+
+核对 `tables` 中基表和所有编号表、`beforeColumns`、`targetColumns`、`rowCount` 及状态。确认清单完整后，带同一快照和业务工程执行。
+
+```powershell
+python -B scripts/peoplesoft_api.py record alter MY_TMP --snapshot $rec.snapshotPath --project MY_PROJECT
+```
+
+- 由服务端按当前属主、物理基表名和完整数字后缀发现成员，按基表、1、2 至 N 的顺序处理。配置存在但实例不齐、命名冲突、占用、只读、列或索引不符时停止。不能传物理表清单或指定单个实例。
+- 只接受共同的原始列序和已经达到目标的完整表。用 `ALTER TABLE ADD` 追加缺少的末尾字段。改列、删列、插入中间位置、变更索引及 `alterValues` 回填均不支持。非空表可回填单个空格、数字 0 或可空字段的 NULL。有自定义默认值或新增必填日期时间时，待追加的表必须全空。
+- `PLANNED` 表示预检待追加，`ADDED` 表示已追加，`UNCHANGED` 表示已符合目标结构。实际执行后核对表身份、行数、列顺序和类型、可空性、索引及版本。成功时 `changedTables` 为实际修改表数，Project 只登记一个 Record。
+- `PARTIAL_ALTER` 会列出阶段、当前表和逐表进度。先核对现场，排除占用或结构冲突后再预检。已完成表会跳过。若中断在 ADD 和清除临时默认值之间，核对 `CHECK_DEFAULTS` 或 `RECOVERY_REQUIRED` 指明的列及已有数据，人工确认和恢复后再预检。遇到 409 先比较定义与原稿。
 
 ### Oracle 视图修改与重建
 
@@ -226,6 +249,8 @@ Oracle DDL 会隐式提交。先用 `capabilities` 核对 `record.alterRecoveryV
 CLI 也能在旧环境标出 Oracle AD 会选择的语句。旧写类可能只查默认平台并且只支持首次创建。请用 `deployment` 核对写类，不能仅凭本机 CLI 已更新判断服务器能重建。
 
 ### viewSQL / modifySQL 操作
+
+`record modify-sql` 自动请求[与 AD 对齐的格式](04-sql-defn-api.md#与-ad-对齐的正文格式)，仅处理选中的语句。写入后 `savedFilePath` 对应实际回读的正文，原始文件不变。仍应核对 `usedForBuild` 和 `buildStatement`，保存正文不会自动重建物理视图。
 
 读写 View 的 SQL 正文。View 的 SQL 存储在 `PSSQLTEXTDEFN`，`SQLID` = Record 名，`SQLTYPE = 2`（区别于普通 SQL 的 type 0）。底层复用 `%metadata:SqlRepositoryDefn` 类（与 `OperSqlDefn` 一致，只是 SQLTYPE 不同）。
 
@@ -343,7 +368,7 @@ SQL 不存在时 `exists = "false"`，`statements = []`。
 2.1.0 的原生工程已包含以下索引修复。在旧实现上，带 Key 的表即使传空索引数组也可能失败，先核对目标程序。不要通过删除 Key 属性规避错误。
 
 - 字母编号 `A` 到 `Z` 用于用户索引。省略 `indexType` 时使用 4。显式传 0 或 1 会被拒绝。每个用户索引须有非空 `comment`，编号不可重复，至少提供一个键字段。CLI 自动处理备注转义。
-- 数字编号保留给类型 3 的备用索引。表的主索引 `_` 由 Key 字段生成，类型为 1，不能作为用户索引传入。未指定 `ascDesc` 时升序，0 表示降序，1 表示升序。
+- 数字编号保留给类型 3 的备用索引。普通表和临时表的主索引 `_` 由 Key 字段生成，类型为 1，不能作为用户索引传入。未指定 `ascDesc` 时升序，0 表示降序，1 表示升序。旧版服务创建临时表时可能遗漏主索引，Build 前应核对回读的 `indexes`。
 - 已修复的服务端支持省略 `indexes`、传 `[]` 或随 Key 字段传入自定义索引。修改已有 Record 的索引仍只支持平台标记。发现旧类型 0 的索引时先核对定义和依赖，禁止自动批量重写。
 
 在表定义中增加用户索引的示例片段如下。
@@ -449,7 +474,7 @@ insertBefore 目标必须已存在于 Record 中，不能为空；不支持借�
 
 modifyRecord 在 RDM 锁内重建当前 Record 的 PSRECFIELDDB，更新定义版本和 RDM/SYS 缓存版本，并在同一事务中同步实体 Record（类型 0/7）的主索引 `_`。Key/DuplicateOrderKey 的加入、移除、降序和唯一性都会同步；自定义主键顺序保留仍存在的键并追加新键，其他索引保持原样。非实体 Record 不创建主索引。元数据失败会回滚。
 
-物理表和索引仍需另行 Build/Alter。Oracle 索引按 KEYPOSN 取列名，ASCDESC 只保留在定义中。Alter 使用展开字段复制公共列，复制失败或行数不一致会中止并保留原表。Oracle DDL 不能作为整体事务回滚。失败后可能留有临时表，仍应检查原表和错误详情。
+物理表和索引仍需另行 Build/Alter。Oracle 索引按 KEYPOSN 取列名，ASCDESC 只保留在定义中。单表重建使用展开字段复制公共列，复制失败或行数不一致会中止并保留原表。多实例临时表原位追加列。Oracle DDL 不能作为整体事务回滚。失败后应检查物理对象和错误详情。
 
 ### 字段组合校验（createRecord/modifyRecord 均生效）
 

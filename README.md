@@ -2,13 +2,16 @@
 
 使用同一版本的 CLI 和 `C_META_DATA_PKG` 原生工程。安装步骤与目标环境验收见 [INSTALL.md](INSTALL.md)。
 
-[中文](#中文) · [English](#english) · [2.1.1 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.1) · [MITNC-1.0](LICENSE)
+[中文](#中文) · [English](#english) · [2.1.2 Release](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2) · [MITNC-1.0](LICENSE)
 
 ## 中文
 
 PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 PeopleSoft。Agent 通过 ps-cli 查询现有定义、编写和编译 PeopleCode、维护页面与组件，并将变更登记到 Application Designer 工程中。开发者也可以直接使用命令行完成这些操作。
 
-当前正式版为 **2.1.1**。本次仅修订许可与发行说明，沿用 2.1.0 的 CLI、[管理命令](references/ps-admin.md)和原生工程。使用 2.1.0 的环境无需重新部署。若从 2.0.3 升级，请同步更新 CLI 和服务端，按[变更记录](CHANGELOG.md)迁移旧的搜索类型编号。
+> **ps-cli 2.1.2 是唯一兼容 PeopleTools 8.54 的版本。后续版本不再进行 8.54 兼容性验证。**
+> 8.54 用户请固定使用 [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2) 的 CLI 和原生工程。
+
+本版修复了旧版 JSON 编译和源码读取、消息工程键校验、SQL 排版及临时表索引等问题。在 PeopleTools 8.54.08 已安装环境上，90 个程序编译通过，38 个服务操作的代表用例全部通过。[查看变更记录](CHANGELOG.md)
 
 ### 两个主要交付物
 
@@ -41,7 +44,8 @@ PeopleSoft Vibe Coding 工具，让你用自然语言与 AI Agent 协作开发 P
 |---|---|
 | **8.60** | 主要开发版本；实际开发和验证环境为 Oracle / **PeopleTools 8.60.10** |
 | **8.57 及更新版本** | 大部分功能预期可用；未逐版验证，需在目标环境编译、配置并核验所需功能 |
-| **早于 8.57（含 8.54 / 8.55）** | 2.0.3 已在 8.55 实测部分读取及 Service 保存，见 [兼容记录](references/peopletools-compatibility.md)；其他功能/版本继续按目标验证，不按版本号直接拒绝 |
+| **8.55 / 8.56** | 8.55 已实测部分读取及 Service 保存。其他组合按目标验证 |
+| **8.54** | 仅 [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2) 支持。在 8.54.08 上验证了升级、编译、认证及读写操作，详见[兼容记录](references/peopletools-compatibility.md) |
 
 这里的版本号指 **PeopleTools**。未验证不等于不支持；兼容性以目标环境的实际结果为准，不能保证任一未测版本的大部分功能。8.60 的验证结果不等于对所有补丁、数据库和平台组合的认证。
 
@@ -107,7 +111,10 @@ python scripts/peoplesoft_api.py record struct JOB
 
 A PeopleSoft Vibe Coding tool for developing PeopleSoft with an AI agent using natural language. Through ps-cli, the agent can inspect existing definitions, write and compile PeopleCode, maintain pages and components, and add changes to Application Designer projects. Developers can also run these commands directly.
 
-The current stable release is **2.1.1**. This licensing update keeps the CLI, [administration commands](references/ps-admin.md) and native project from 2.1.0. Existing 2.1.0 installations need no redeployment. When upgrading from 2.0.3, update the CLI and server together and follow the [search ID migration guide](CHANGELOG.md).
+> **ps-cli 2.1.2 is the only release compatible with PeopleTools 8.54. Future releases will no longer be tested for 8.54 compatibility.**
+> On 8.54, pin both the CLI and native project to [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2).
+
+This release fixes JSON compilation and source retrieval on older tools, message project key validation, SQL formatting, and temporary table indexing. All 90 programs compiled successfully on an existing PeopleTools 8.54.08 installation. Representative tests passed for all 38 service operations. See the [changelog](CHANGELOG.md).
 
 ### Two main deliverables
 
@@ -140,7 +147,8 @@ For a local Skill installation only, use:
 |---|---|
 | **8.60** | Primary development version; developed and validated on Oracle / **PeopleTools 8.60.10** |
 | **8.57 and later** | Most features are expected to work; individual releases have not all been tested. Compile, configure, and verify the required features on your target system |
-| **Earlier than 8.57, including 8.54 / 8.55** | 2.0.3 has limited live 8.55 verification for reads and Service saves; see [compatibility notes](references/peopletools-compatibility.md). Validate other features and versions on the target; the version number alone does not block installation |
+| **8.55 / 8.56** | Selected reads and Service saves were tested on 8.55. Verify other combinations on the target system |
+| **8.54** | Use [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2) only. See [compatibility notes](references/peopletools-compatibility.md) for the 8.54.08 upgrade and API tests |
 
 These version numbers refer to **PeopleTools**. Validation on 8.60 does not certify every patch, database, or platform combination.
 

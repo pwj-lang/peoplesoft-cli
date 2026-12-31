@@ -126,7 +126,16 @@ POST {PSFT_BASE_URL}/PSIGW/RESTListeningConnector/PSFT_HR/AI_OPER_SQL_DEFN.v1/
 - **create / modify 传入**：`sqlText` 和 `comment` 需 **JSON 转义**后传输，后端通过 `UnEscapeJSON` 自动解码
 - **view 返回**：`sqlText` 和 `comment` 为 **JSON 转义**（CLOB 类型，特殊字符需转义）
 - `descr` 为明文（VARCHAR 类型，无特殊字符风险）
-- 当 view 返回 `preservesSqlText=true`，创建和修改都保留解码后的 SQL 正文，包括字面量中的连续空格和行注释的换行。旧服务端会压缩空白，CLI 按回读时的能力标志核对。
+- 未请求下述排版模式时，`view` 的 `preservesSqlText=true` 表示保留解码后的原文。更早的服务端可能合并全部空白。请在实际环境核对回读结果。
+
+## 与 AD 对齐的正文格式
+
+2026-12-29，panwx25 / PeopleTools 8.60.10 在线验证。新版 CLI 在 `sql create`、`sql modify --sqltext-file`、`ae modify-sql`、`record modify-sql` 请求中自动传顶层布尔值 `formatSqlForAD=true`。不需要更改输入文件。只改描述、备注时不传此项，其他 Statement 不重排。该功能不处理 `sql exec`、`sql run` 或 `sql write`。
+
+- 普通文本先将连续半角空格合为一个，再把每个换行和制表符换为一个空格，去掉末尾排版空白。CRLF 只算一次。换行加缩进通常形成两个空格。AD 重开时自行排版，回读文件显示的是存储正文。
+- 单引号、Oracle `q` 引号、带引号的名称、块注释、提示和 `--` 行注释结束符保留原文。测试中 AD 手工保存会合并行注释后的换行，可能让下一行失效。这种情况下要核对注释边界。
+- 写响应的 `sqlTextFormatVersion=1` 确认服务端采用上述规则。CLI 从原稿计算预期正文，独立回读并逐字核对。独立 SQL 可先用 `--dry-run` 查看事务内正文，不执行语句。直接 API 省略开关或传 `false` 仍按原有协议保存。
+- 2.1.2 随包工程已包含此修订。旧服务端不返回格式版本时，CLI 仍按旧协议核对。新行为只在提交正文时生效，已有定义不会自动变更。
 
 ## 完整示例
 

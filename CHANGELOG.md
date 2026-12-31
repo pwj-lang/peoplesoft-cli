@@ -1,5 +1,18 @@
 # 变更记录
 
+## 2.1.2（2027-01-01）
+
+**ps-cli 2.1.2 是唯一兼容 PeopleTools 8.54 的版本。后续版本不再进行 8.54 兼容性验证。** 8.54 用户请固定使用本版的 CLI 和服务端工程。
+
+- PeopleTools 8.54.08 的已安装环境更新后，90 个程序编译无错误、无警告。认证 1 项、读取 20 项和写入 17 项的代表用例通过。[验证范围与已知限制](references/peopletools-compatibility.md)
+- 六个 NativeApi 类在方法内切换 JSON 实现，修复旧版编译和读取类源码时的应用进程异常。按版本处理 COMP_TYPE，按目标字段读取 ConNav。SVG 克隆使用 Java SHA-256，沿用原有指纹格式。
+
+- `C_META_DATA_PKG` 增加 `MESSAGE_CATALOG_CI` 和 Methods。工程校验兼容消息键第三个 ID 50，部署检查覆盖 31 个关键程序。升级前比较目标 CI、权限及 45 个 Delete 键。
+
+- 修复[独立 SQL、AE 动作与 Record View 的排版](references/04-sql-defn-api.md#与-ad-对齐的正文格式)，按 AD 规则处理普通空白，保留字符串内容与行注释换行。
+
+- 修复临时表建表时遗漏主索引的问题。[多实例临时表追加列](references/06-record-defn-api.md#多实例临时表追加列)支持整组预检和中断续跑。
+
 ## 2.1.1（2026-12-28）
 
 - 项目原创内容改用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)，第 2 条明确排除 Anthropic, PBC 及其关联方。此前版本和第三方内容的适用范围见 [NOTICE.md](NOTICE.md)。

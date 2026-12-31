@@ -5,6 +5,7 @@ import json
 import time
 from pathlib import Path
 import edit_snapshots as snapshots
+from sql_editor import expected_text
 from definition_operations import header_patch, verify_header, native_version, snapshot_version, _context, _path, _save, _save_text
 
 ENDPOINT = 'AI_OPER_APP_ENGINE.v1/'
@@ -259,9 +260,12 @@ def handle(api, args):
     if op in ('create', 'modify') and args.comment is not None: payload['comment'] = api.json_escape(args.comment)
     if op in ('modify-code', 'modify-sql'):
         if not file or not file.is_file(): raise api.PSAPIError('修改正文需要本地 UTF-8 文件。')
-        text = file.read_text('utf-8-sig')
+        with file.open(encoding='utf-8-sig', newline='' if op == 'modify-sql' else None) as stream:
+            text = stream.read()
         if not text.strip(): raise api.PSAPIError('拒绝空白正文；删除请使用明确的 delete 命令。')
         payload['peopleCode' if op == 'modify-code' else 'sqlText'] = api.json_escape(text)
+        if op == 'modify-sql':
+            payload['formatSqlForAD'] = True
     if op == 'delete-code':
         if not original.get('programExists'): raise api.PSAPIError('原始快照中程序不存在。')
         payload['expectedCode'] = api.json_escape(original.get('peoplecode') or '')
@@ -290,7 +294,13 @@ def handle(api, args):
             if snapshot_version(api, actual, 'aeVersionControl', 'ae1:') != result.get('version'): raise ValueError('正文回读时版本改变')
             if op == 'modify-code' and api._peoplecode_signature(actual.get('peoplecode')) != api._peoplecode_signature(text): raise ValueError('代码回读不符')
             if op == 'delete-code' and actual.get('programExists') is not False: raise ValueError('原生程序仍存在')
-            if op == 'modify-sql' and (actual.get('sqlText') or '').replace('\r\n', '\n').strip() != text.replace('\r\n', '\n').strip(): raise ValueError('SQL 回读不符')
+            if op == 'modify-sql':
+                expected = expected_text(api, text, result)
+                saved = actual.get('sqlText') or ''
+                if 'sqlTextFormatVersion' not in result:
+                    saved, expected = (s.replace('\r\n', '\n').strip() for s in (saved, expected))
+                if saved != expected:
+                    raise ValueError('SQL 回读不符')
         elif op == 'create' and not after.get('exists'): raise ValueError('AE 创建回读不存在')
         elif op in ('insert-state-record', 'insert-temp-table'):
             values = [r['recordName'] for r in after['stateRecords']] if op == 'insert-state-record' else after['tempTables']

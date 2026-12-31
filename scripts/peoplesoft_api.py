@@ -1734,7 +1734,7 @@ def main():
     p.add_argument("--event")
 
     p.add_argument("--project", help="写后迁移登记工程，默认当前工程")
-    p.add_argument("--dry-run", action="store_true", help="只核对定义/字段/程序删除计划，不删除或登记")
+    p.add_argument("--dry-run", action="store_true", help="预检多实例临时表 alter 或核对删除计划，不执行 DDL、删除或登记")
     p.add_argument("--output", help="保存写入或删除的验证结果 JSON")
 
     p.add_argument("--draft", help="仅 struct，新建绑定本次读取版本的空 JSON 补丁文件")

@@ -6,7 +6,7 @@ import re
 ENDPOINT = "AI_LIST_DEFN.v1/"
 VERSION = 1
 FEATURES = {
-    "record": {"alterValues": bool, "alterRecoveryVersion": int, "optTrigDefault": bool,
+    "record": {"alterValues": bool, "alterRecoveryVersion": int, "alterTempInstancesVersion": int, "optTrigDefault": bool,
                "optionalFieldProperty": bool, "optionalFields": bool},
     "page": {"controlPropertyVersion": int},
     "portal": {"crefGroupletDefaults": bool, "crefVisibility": bool},

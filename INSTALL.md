@@ -1,6 +1,9 @@
 # PeopleSoft 元数据工具安装与服务端部署
 
-本指南适用于 **2.1.1 正式版**。本次沿用 2.1.0 的 CLI 和原生工程，已安装 2.1.0 的环境无需重复导入。请从同一份已校验的发行包安装 CLI 和原生工程。升级前先备份并比较目标环境，按[搜索编号迁移说明](references/02-search-defn-api.md#编号迁移2026-11-02)更新直接调用 API 的客户端。
+本指南适用于 **ps-cli 2.1.2**。请从同一份已校验的发行包安装 CLI 和原生工程。升级前先备份并比较目标环境，按[搜索编号迁移说明](references/02-search-defn-api.md#编号迁移2026-11-02)更新直接调用 API 的客户端。
+
+> **ps-cli 2.1.2 是唯一兼容 PeopleTools 8.54 的版本。后续版本不再进行 8.54 兼容性验证。**
+> 8.54 请固定下载 [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2)。实测范围为已安装环境的更新，首次部署还需核对角色、消息、审计表、AE 视图以及授权。
 
 用户可以直接把下面这一句交给 Agent：
 
@@ -38,7 +41,7 @@ This is the installation entry point for agents. Install the local skill, then d
 
 ## 2. 选择发布包并安装本地 Skill
 
-1. 从 [最新稳定版](https://github.com/pwj-lang/peoplesoft-cli/releases/latest) 选择正式 Release，记录 tag、版本、下载地址及校验和。用户指定版本时使用指定版本；不要把 main 分支当成已发行运行包。
+1. PeopleTools 8.54 选择 [v.2.1.2](https://github.com/pwj-lang/peoplesoft-cli/releases/tag/v.2.1.2)。其他版本默认从[最新稳定版](https://github.com/pwj-lang/peoplesoft-cli/releases/latest)选择正式 Release。记录 tag、版本、下载地址及校验和。用户指定版本时按指定版本操作并提示适用范围。
 2. 下载该 Release 的 `ps-cli-<版本>.zip` 和 `SHA256SUMS.txt`，核对 ZIP 的 SHA256；校验不符时停止使用该包。CLI、参考文档和原生服务端工程应来自同一发布包，整个安装过程固定使用这个版本。
 3. 将 `ps-cli` 解压到使用方配置的技能目录，确保入口为 `<技能目录>/ps-cli/SKILL.md`。仅更新选定的安装目录，保留本机独有文件和配置。
 4. 更新已有安装前备份独有修改，不覆盖 `.peoplesoft` 中其他环境或凭据。核对 `SKILL.md` 中的版本、CLI 可执行性和原生 XML/INI 文件是否齐全。
@@ -73,7 +76,9 @@ python -B scripts/peoplesoft_api.py deployment --environment <环境名> --json
 
 当前安装只使用 `catalog.baseline` 对应的完整工程。`patchBaseline` 与 `patches` 记录旧安装和归档补丁，`integrated` 记录已合入的 Record 改动，`baseline.revisions` 记录随后合入的程序修复。`online` 为空表示没有待交付的在线程序。不要在新工程上重放历史补丁。
 
-已有 API 时，通过 `--environment` 仅为本次检查选择环境。命令两次回读清单中 16 个 MetaData 程序、3 个公共类和 5 个 JSON 类的独立版本及源码，核对服务端能力。任一公共依赖不符时返回 `review`，先做 AD 比较。数据库版本仅在同一环境内比较。读取失败时不能判断部署情况。
+已有 API 时，通过 `--environment` 仅为本次检查选择环境。命令两次回读清单中 19 个 MetaData 程序、3 个公共类和 9 个 JSON 类的独立版本及源码，核对服务端能力。任一公共依赖不符时返回 `review`，先做 AD 比较。数据库版本仅在同一环境内比较。读取失败时不能判断部署情况。
+
+兼容工程的 `portal.crefGroupletDefaults` 显式返回 false 时，检查器通过只读 SQL 核对 PSSTATUS 和 PSPRSMNUI 记录字段。仅在核实 8.54 的两个布局字段都缺失且磁贴 URL 类型字段存在后，将限制列入 `live.limitations`。原始能力值仍为 false。其他差异、字段无法确认或无读取权限均需复核。
 
 2.1.0 的完整原生工程已合入服务操作授权、多语言维护、工程删除、Oracle 索引与视图重建等修复。已有环境请先核对部署。升级程序不会自动重建既有索引和视图。
 
@@ -90,11 +95,11 @@ python -B scripts/peoplesoft_api.py deployment --environment <环境名> --json
 
 工程 XML/INI 必须与 AD 原始导出逐字节一致，包括来源环境地址。安装时直接使用原文件，不生成改址副本，不替换占位地址、TOOLSREL、源码或编译块。导入后的目标环境配置通过 PeopleSoft 原生界面或已授权接口处理。
 
-随包的 `C_META_DATA_PKG` 由 PeopleTools 8.60.10 原生导出，含 323 个迁移成员（278 Copy、45 Delete）、89 个编译程序、38 个服务操作和 3 个 SQL 定义。安装后的定义接口使用[数据库数字版本](references/native-definition-versions.md)。其他 PeopleTools 版本需在目标端编译验收。
+随包的 `C_META_DATA_PKG` 由 PeopleTools 8.60.10 原生导出，含 325 个迁移成员（280 Copy、45 Delete）、90 个编译程序（89 个类和一个 CI Methods）、38 个服务操作和 3 个 SQL 定义。安装后的定义接口使用[数据库数字版本](references/native-definition-versions.md)。
 
 本版随包交付两套工具许可权及对应角色。完整工程包含实际使用的 `C_JSON_API` 和 `C_COMMONS_PKG` 依赖。只导入同名应用根包会漏掉这些依赖。
 
-1. 核实目标数据库和 PeopleTools；使用该目标支持的 AD 客户端。主要验证基线是 Oracle / PeopleTools 8.60.10。8.55 已实测部分读取、Service 保存及角色迁移，详细范围见 [兼容记录](references/peopletools-compatibility.md)；8.54 和其他组合仍按目标验证，不以 8.57 划硬门槛；继续原生比较、导入和目标编译，以实际失败定位到具体功能。来源 INI 的 TOOLSREL / XML 编译版本记录导出来源，本身不能证明旧目标必然拒绝。不要预先要求用户升级。
+1. 使用目标数据库和 PeopleTools 版本支持的 AD 客户端。主要验证基线是 Oracle / PeopleTools 8.60.10。2.1.2 已在 8.54.08 实测 38 个服务操作。8.55 以往已实测部分读取、Service 保存及角色迁移，详见[兼容记录](references/peopletools-compatibility.md)。先比较同名 MESSAGE_CATALOG_CI 及 Methods，保护手工映射、独立 SQL 写授权和其他本地定制。
 2. 对目标已有相关定义作原生备份，再执行 Compare From File，保存比较报告。检查自定义差异、共享根包和全部 Delete 键。目标不存在的 Delete 对象可属于正常迁移状态；目标存在且仍被其他业务使用时，不能盲目删除或覆盖。
 3. 对已确认范围执行 Copy From File，核对退出码、原生日志中的处理条目、成功标记和错误。命令无输出、进程退出或工程名出现，都不足以证明导入成功。
 
@@ -110,12 +115,12 @@ python -B scripts/peoplesoft_api.py deployment --environment <环境名> --json
 
 ## 4. 编译、必要 DDL 与依赖核验
 
-- 在目标版本原生编译整个工程，逐项检查错误及缺类；2.1.0 对应 89 个程序。不能手改 XML 的 TOOLSREL、替换源码后保留旧编译块，或把来源编译成功当作目标成功。
+- 在目标版本先编译条件指令，再编译整个工程，检查 90 个程序的详细日志并逐类回读。保留原始 TOOLSREL、源码和编译块。
 - 根据目标现状，只对缺失或确需调整的 Record 创建/调整表、视图或索引，先检查生成 SQL。不要对整个工程盲目执行 Drop/Create，也不要套用旧版 Build 设置。
 - 验收 AE 前核对当前属主的视图 `PS_C_AE_ACTION_SEQ` 存在且有效。仅导入 `C_AE_ACTION_SEQ` 的 Record 和 SQLTYPE=2 定义不会创建物理视图。若缺失，先核源 SQL，单独 Build 这个视图，再核动作次序并双语读取有动作的程序。见 [AE 接口说明](references/05-app-engine-api.md)。
 - 如需 SQL DML，先检查 `C_AI_SQLAUD` 对应的 `PS_C_AI_SQLAUD` 表及 GUID 唯一索引；已有表保留数据。SQL DML 未获授权时保持关闭，不能为了安装冒烟而默认启用。
 - JSON 默认使用 AUTO。`org.json` / JavaApi 是可选后端，不把安装 JAR 或重启 domain 当作默认步骤；目标确有需要时再按 [后端说明](references/01-auth-api.md#json-兼容层2026-10-30) 配置。
-- 核验目标已有系统 `MESSAGE_CATALOG1` / `MESSAGE_CATALOG_CI`，并在使用消息维护时核对实际需要的方法权限。不要重新创建已退役的 `C_META_MSG_LANG` 页面、组件或 CI。
+- 核验目标系统组件 `MESSAGE_CATALOG1`。随包迁移 `MESSAGE_CATALOG_CI` 及 Methods，核对实际需要的方法权限。若旧版 AD 跳过角色和消息，分别核对两套角色及消息集 22026 的 12 条消息。
 
 若原生编译/保存失败，保留完整错误及目标版本，按实际依赖继续排查。不要伪造导出或通过直接改元数据表绕过原生错误。
 

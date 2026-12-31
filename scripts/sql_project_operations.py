@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 import edit_snapshots as snapshots
+from sql_editor import expected_text
 from definition_operations import _context, _path, _save, native_version
 
 ENDPOINTS = {'sql': 'AI_OPER_SQL_DEFN.v1/', 'project': 'AI_OPER_PROJECT_DEFN.v1/'}
@@ -182,6 +183,7 @@ def handle_sql(api, args):
     original = _snapshot(api, args, 'sql', name)
     payload = dict(sqlId=name, operationType=args.op, dryRun=args.dry_run)
     expected = []
+    target = None
     if args.op == 'create':
         if not args.file:
             raise api.PSAPIError('sql create 需要 statements JSON 文件或内联 JSON。')
@@ -196,8 +198,8 @@ def handle_sql(api, args):
         payload['statements'] = [dict(s, dbType=api._normalize_dbtype(s['dbType']),
             sqlText=api.json_escape(s['sqlText']), **({'comment':api.json_escape(s['comment'])} if 'comment' in s else {})) for s in expected]
     else:
-        key = dict(market=args.market, dbType=_db(api, args.dbtype), effdt=args.effdt)
-        payload.update(key, dbType=api._normalize_dbtype(args.dbtype))
+        target = (args.market, _db(api, args.dbtype), args.effdt)
+        payload.update(market=args.market, dbType=api._normalize_dbtype(args.dbtype), effdt=args.effdt)
         patch = {}
         for field, file in (('sqlText', args.sqltext_file), ('comment', args.comment_file)):
             if file:
@@ -208,7 +210,9 @@ def handle_sql(api, args):
             patch['descr'] = payload['descr'] = args.descr
         if not patch:
             raise api.PSAPIError('sql modify 需要 --sqltext-file、--comment-file 或 --descr。')
-        expected = [dict(s, **patch) if all(str(s[k])[:10] == v for k,v in key.items()) else s for s in original['statements']]
+        expected = original['statements']
+    if args.op == 'create' or 'sqlText' in payload:
+        payload['formatSqlForAD'] = True
     result = write(api, 'sql', name, payload, original)
     if not args.dry_run:
         actual = _after(api, 'sql', name, result)
@@ -218,11 +222,16 @@ def handle_sql(api, args):
         if wanted.keys() != found.keys():
             raise api.PSAPIError('SQL 保存后 Statement 集合不符。')
         for key, stmt in wanted.items():
+            if key == target:
+                stmt = dict(stmt, **patch)
             for field in ('sqlText','descr','comment'):
                 if field in stmt:
                     value = stmt[field]
-                    if field == 'sqlText' and not actual.get('preservesSqlText'):
-                        value = re.sub(r'\s+', ' ', value)
+                    if field == 'sqlText' and payload.get('formatSqlForAD') and (target is None or key == target):
+                        if 'sqlTextFormatVersion' in result or actual.get('preservesSqlText'):
+                            value = expected_text(api, value, result)
+                        else:
+                            value = re.sub(r'\s+', ' ', value)
                     if found[key].get(field) != value:
                         raise api.PSAPIError(f'SQL 保存后 Statement {key} 的 {field} 不符；请核对当前状态，勿盲目重试。')
         result['verified'] = True
